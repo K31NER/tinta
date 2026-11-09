@@ -133,3 +133,12 @@ export async function appInfo(): Promise<AppInfo> {
 export async function uninstallApp(): Promise<void> {
   await check(await fetch("/api/app/uninstall", { method: "POST" }));
 }
+
+export interface Label { key: string; file: string; line: number; context: string }
+export interface BibEntry { key: string; kind: string; title: string; author: string; year: string; file: string }
+export interface Heading { level: number; title: string; file: string; line: number }
+export interface Symbols { labels: Label[]; bib: BibEntry[]; outline: Heading[] }
+
+export async function symbols(name: string): Promise<Symbols> {
+  return (await check(await fetch(`${p(name)}/symbols`, { cache: "no-store" }))).json();
+}

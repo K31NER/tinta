@@ -8,6 +8,7 @@ pub mod paths;
 pub mod projects;
 pub mod remote;
 pub mod server;
+pub mod symbols;
 pub mod synctex;
 pub mod tunnel;
 

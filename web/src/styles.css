@@ -245,3 +245,27 @@ input.field:focus { border-color: var(--text); }
 .home-foot .btn { color: var(--faint); }
 .home-foot .btn:hover { color: var(--error); }
 @media (max-width: 640px) { .new-project { flex-wrap: wrap; } .new-project input { flex-basis: 100%; } }
+
+/* ───────── Esquema ───────── */
+.outline-head { margin-top: 18px; }
+.outline { list-style: none; margin: 0; padding: 0; }
+.outline button {
+  width: 100%; text-align: left; border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  padding: 4px 8px; border-radius: 6px; font-size: 12.5px; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.outline button:hover { background: var(--bg-hover); color: var(--text); }
+.outline button.active { color: var(--text); font-weight: 600; background: var(--bg-sunken); }
+.outline .lvl-0 { font-weight: 500; color: var(--text); }
+.outline .lvl-1 { padding-left: 20px; }
+.outline .lvl-2 { padding-left: 32px; }
+.outline .lvl-3, .outline .lvl-4 { padding-left: 44px; }
+.outline-empty { font-size: 11.5px; color: var(--faint); padding: 2px 8px; line-height: 1.4; }
+
+/* ───────── Autocompletado ───────── */
+.cm-tooltip.cm-tooltip-autocomplete { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); overflow: hidden; padding: 4px; }
+.cm-tooltip.cm-tooltip-autocomplete > ul { font-family: var(--mono); font-size: 12.5px; max-height: 260px; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 3px 8px !important; border-radius: 6px; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--bg-sunken); color: var(--text); }
+.cm-tooltip-autocomplete .cm-completionDetail { font-family: var(--font); font-style: normal; color: var(--muted); margin-left: 10px; }
+.cm-tooltip.cm-completionInfo { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); padding: 8px 10px; max-width: 320px; white-space: pre-wrap; font-size: 12.5px; }

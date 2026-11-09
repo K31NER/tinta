@@ -10,7 +10,7 @@ import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
   compile, fetchPdf, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
-  type CompileResult, type FileEntry,
+  type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
 import { openInviteDialog } from "./invite";
@@ -18,6 +18,7 @@ import { h } from "./dom";
 import { askConfirm, askText } from "./ui";
 import { icons } from "./icons";
 import { PdfView } from "./pdf";
+import { latexAssist, ProjectSymbols } from "./assist";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|txt|md|bbx|cbx|def|cfg)$/i;
 const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
@@ -49,6 +50,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const presence = h("div", { class: "presence" });
   const compileBtn = h("button", { class: "btn primary", title: "Compilar (Ctrl+S)" }, icons.play(), "Compilar");
   const fileList = h("ul", { class: "file-list" });
+  const outlineList = h("ul", { class: "outline" });
+  const sym = new ProjectSymbols(project);
   const uploadInput = h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,application/pdf,.eps", hidden: true });
   const sidebar = h("aside", { class: "sidebar" },
     h("div", { class: "sidebar-head" },
@@ -58,12 +61,23 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     ),
     fileList, uploadInput,
     h("p", { class: "sidebar-hint" }, "Arrastra aquí imágenes para subirlas."),
+    h("div", { class: "sidebar-head outline-head" }, h("p", { class: "section-label" }, "Esquema")),
+    outlineList,
   );
   const editorHost = h("div", { class: "pane-editor" }, h("div", { class: "loading" }, "Cargando…"));
   const problems = h("div", { class: "problems" });
   const pages = h("span", {}, "");
   const pdf = new PdfView();
-  pdf.onPages = (n) => { pages.textContent = `${n} ${n === 1 ? "página" : "páginas"}`; };
+  let pageCount = 0;
+  let wordCount: number | null = null;
+  const renderPages = () => {
+    const parts = [`${pageCount} ${pageCount === 1 ? "página" : "páginas"}`];
+    if (wordCount !== null) parts.push(`${wordCount.toLocaleString()} ${wordCount === 1 ? "palabra" : "palabras"}`);
+    pages.textContent = parts.join(" · ");
+    pages.title = "Palabras del PDF compilado (sin contar números sueltos)";
+  };
+  pdf.onPages = (n) => { pageCount = n; renderPages(); };
+  pdf.onWords = (w) => { wordCount = w; renderPages(); };
   const pdfUrl = `/api/projects/${encodeURIComponent(project)}/pdf`;
 
   root.replaceChildren(h("div", { class: "workspace" },
@@ -109,6 +123,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   let session: DocSession | null = null;
   let currentPath = "";
   const view = new EditorView({});
+  (window as unknown as { __tintaView: EditorView }).__tintaView = view; // para pruebas automáticas
 
   const renderPresence = () => {
     if (!session) return;
@@ -159,6 +174,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         dark() ? oneDark : syntaxHighlighting(lightHighlight),
         EditorView.lineWrapping,
         yCollab(s.text, s.provider.awareness, { undoManager }),
+        latexAssist(sym),
+        EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) markOutline(); }),
         keymap.of([
           { key: "Mod-s", preventDefault: true, run: () => { void compileNow(); return true; } },
           { key: "Alt-Enter", preventDefault: true, run: () => { void syncToPdf(); return true; } },
@@ -168,6 +185,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     editorHost.replaceChildren(view.dom);
     renderPresence();
     view.focus();
+    markOutline();
   };
 
   // ── Compilación (el servidor compila solo tras guardar; los resultados llegan por eventos) ──
@@ -226,14 +244,50 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     }
   };
 
+  // ── Esquema del documento (secciones en orden de lectura, siguiendo \input) ──
+  let outline: Heading[] = [];
+  let outlineTimer: number | undefined;
+  const refreshOutline = () => {
+    window.clearTimeout(outlineTimer);
+    outlineTimer = window.setTimeout(async () => {
+      sym.invalidate();
+      outline = (await sym.get()).outline;
+      renderOutline();
+    }, 300);
+  };
+  const renderOutline = () => {
+    if (outline.length === 0) {
+      outlineList.replaceChildren(h("li", { class: "outline-empty" }, "Sin secciones todavía. Aparecerán aquí al escribir \\section{…}."));
+      return;
+    }
+    const min = Math.min(...outline.map((o) => o.level));
+    outlineList.replaceChildren(...outline.map((o, i) =>
+      h("li", {}, h("button", {
+        "data-i": String(i),
+        class: `lvl-${o.level - min}`,
+        title: `${o.title} · ${o.file}:${o.line}`,
+        onclick: () => void jumpTo({ file: o.file, line: o.line }),
+      }, o.title || "(sin título)"))));
+    markOutline();
+  };
+  /** Marca la sección en la que está el cursor (si es del archivo abierto). */
+  const markOutline = () => {
+    if (!session || outline.length === 0) return;
+    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    let current = -1;
+    outline.forEach((o, i) => { if (o.file === currentPath && o.line <= line) current = i; });
+    for (const b of outlineList.querySelectorAll<HTMLElement>("button[data-i]")) b.classList.toggle("active", Number(b.dataset.i) === current);
+  };
+
   compileBtn.addEventListener("click", () => void compileNow());
 
   const stopEvents = projectEvents(project, (ev) => {
     if (ev.type === "compiling") setStatus("Compilando…", "busy");
     else if (ev.type === "compiled") void showResult(ev.result as CompileResult);
     else if (ev.type === "error") setStatus(ev.message, "err");
-    else if (ev.type === "files_changed") void refreshFiles();
-    else if (ev.type === "external_change") setStatus(`${ev.path} cambió en disco · actualizado`, "ok");
+    else if (ev.type === "files_changed") { void refreshFiles(); refreshOutline(); }
+    else if (ev.type === "external_change") { setStatus(`${ev.path} cambió en disco · actualizado`, "ok"); refreshOutline(); }
+    else if (ev.type === "saved") refreshOutline();
   }, (up) => {
     eventsUp = up;
     if (!up && role === "remote") void checkAccess();
@@ -411,6 +465,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     const existing = await fetchPdf(project);
     if (existing) await pdf.show(existing);
     if (!first) { setStatus("No hay archivos .tex", "err"); return; }
+    refreshOutline();
     await openFile(first);
     void compileNow();
   } catch (e) {

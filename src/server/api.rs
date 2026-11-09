@@ -73,6 +73,7 @@ pub fn project_routes() -> Router<Shared> {
         .route("/api/projects/{name}/file", get(read_file).put(write_file))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
+        .route("/api/projects/{name}/symbols", get(project_symbols))
         .route("/api/projects/{name}/synctex/view", get(synctex_view))
         .route("/api/projects/{name}/synctex/edit", get(synctex_edit))
         .route("/ws/doc/{name}/{*path}", get(ws_doc))
@@ -406,4 +407,14 @@ async fn app_info(State(st): State<Shared>) -> Json<serde_json::Value> {
 async fn app_uninstall() -> ApiResult<Json<serde_json::Value>> {
     crate::app::uninstall().map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ── Etiquetas, bibliografía y esquema (autocompletado y panel Esquema) ──
+
+async fn project_symbols(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<crate::symbols::Symbols>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let s = tokio::task::spawn_blocking(move || crate::symbols::collect(&dir))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(s))
 }

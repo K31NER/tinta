@@ -12,6 +12,9 @@ export class PdfView {
   /** Ancho de cada página en puntos PDF (para convertir píxeles ↔ bp). */
   private pageWidths: number[] = [];
   onPages: (n: number) => void = () => {};
+  /** Número de palabras del PDF (se cuenta una vez por PDF nuevo, no al hacer zoom). */
+  onWords: (n: number) => void = () => {};
+  private countedFor: ArrayBuffer | null = null;
   /** Doble clic sobre una página: número de página (desde 1) y punto en bp desde arriba a la izquierda. */
   onSyncClick: (page: number, x: number, y: number) => void = () => {};
 
@@ -111,6 +114,21 @@ export class PdfView {
       this.pageWidths = widths;
       this.el.scrollTop = top;
       this.onPages(doc.numPages);
+      if (this.countedFor !== this.data) {
+        this.countedFor = this.data;
+        let words = 0;
+        for (let i = 1; i <= doc.numPages; i++) {
+          const content = await (await doc.getPage(i)).getTextContent();
+          let text = "";
+          for (const item of content.items) {
+            if ("str" in item) text += item.str + (item.hasEOL ? " " : "");
+          }
+          // Palabras = secuencias con al menos una letra (no cuenta números de página sueltos).
+          words += text.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
+          if (gen !== this.generation) { this.countedFor = null; return; }
+        }
+        this.onWords(words);
+      }
     } finally {
       await task.destroy();
     }
