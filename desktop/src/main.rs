@@ -1,0 +1,159 @@
+//! Tinta como app de escritorio: el mismo servidor, dentro de una ventana nativa
+//! que usa el WebView del sistema (WebView2 en Windows, WKWebView en macOS).
+//! No se empaqueta ningún navegador.
+//!
+//! Al cerrar la ventana se cierra todo: se guardan los documentos, se cierra el
+//! túnel y dejan de funcionar los enlaces de invitación.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::webview::DownloadEvent;
+use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tinta::config::Config;
+use tinta::server::{self, Running};
+
+type Server = Mutex<Option<Running>>;
+
+/// Las apps de macOS abiertas desde el Finder reciben un PATH mínimo, sin
+/// Homebrew; sin esto no encontrarían tectonic ni cloudflared.
+fn fix_path() {
+    #[cfg(target_os = "macos")]
+    {
+        let current = std::env::var("PATH").unwrap_or_default();
+        let mut parts: Vec<String> = current.split(':').filter(|s| !s.is_empty()).map(String::from).collect();
+        for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            if !parts.iter().any(|p| p == extra) {
+                parts.push(extra.into());
+            }
+        }
+        // SAFETY: se ejecuta al principio de main, antes de crear ningún hilo.
+        unsafe { std::env::set_var("PATH", parts.join(":")) };
+    }
+}
+
+/// Arranca el servidor en el puerto configurado o, si está ocupado (por ejemplo,
+/// por `tinta` en una terminal), en uno de los siguientes.
+async fn start_server() -> anyhow::Result<Running> {
+    let base = Config::load(None, None)?;
+    std::fs::create_dir_all(&base.dir)?;
+    let mut last = None;
+    for port in base.port..base.port.saturating_add(10) {
+        let mut cfg = base.clone();
+        cfg.port = port;
+        match server::start(cfg).await {
+            Ok(r) => return Ok(r),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.expect("al menos un intento"))
+}
+
+/// Destino de una descarga (el PDF): carpeta Descargas, sin pisar archivos.
+fn download_path(url: &Url, proposed: &std::path::Path) -> PathBuf {
+    let dir = directories::UserDirs::new()
+        .and_then(|d| d.download_dir().map(|p| p.to_path_buf()))
+        .or_else(|| proposed.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(std::env::temp_dir);
+    // /api/projects/<nombre>/pdf → <nombre>.pdf
+    let segs: Vec<String> = url.path_segments().map(|s| s.map(String::from).collect()).unwrap_or_default();
+    let stem = match segs.as_slice() {
+        [a, b, name, last] if a == "api" && b == "projects" && last == "pdf" => {
+            percent_encoding::percent_decode_str(name)
+                .decode_utf8()
+                .ok()
+                .and_then(|s| std::path::Path::new(s.as_ref()).file_name().map(|f| f.to_string_lossy().into_owned()))
+                .unwrap_or_else(|| "documento".into())
+        }
+        _ => proposed.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "descarga".into()),
+    };
+    let ext = if segs.last().is_some_and(|s| s == "pdf") { "pdf".to_string() } else {
+        proposed.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default()
+    };
+    let name = |n: u32| {
+        let base = if n == 0 { stem.clone() } else { format!("{stem} ({n})") };
+        if ext.is_empty() { base } else { format!("{base}.{ext}") }
+    };
+    (0..1000).map(|n| dir.join(name(n))).find(|p| !p.exists()).unwrap_or_else(|| dir.join(name(0)))
+}
+
+fn main() {
+    fix_path();
+    let started = tauri::async_runtime::block_on(start_server());
+
+    let app = tauri::Builder::default()
+        // Una sola instancia: abrir Tinta otra vez enfoca la ventana existente.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let srv = match started {
+                Ok(s) => s,
+                Err(e) => {
+                    let handle = app.handle().clone();
+                    app.dialog()
+                        .message(format!("No se pudo arrancar Tinta:\n\n{e:#}"))
+                        .title("Tinta")
+                        .kind(MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
+            let url: Url = srv.url.parse()?;
+            let origin = url.origin();
+            app.manage::<Server>(Mutex::new(Some(srv)));
+
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                .title("Tinta")
+                .inner_size(1360.0, 860.0)
+                .min_inner_size(820.0, 560.0)
+                .center()
+                // Solo nuestras páginas dentro de la ventana; lo demás, al navegador.
+                .on_navigation(move |u| {
+                    if u.origin() == origin {
+                        return true;
+                    }
+                    if matches!(u.scheme(), "http" | "https" | "mailto") {
+                        let _ = open::that(u.as_str());
+                    }
+                    false
+                })
+                .on_download(|_, event| {
+                    match event {
+                        DownloadEvent::Requested { url, destination } => {
+                            *destination = download_path(&url, destination);
+                        }
+                        DownloadEvent::Finished { path: Some(path), success: true, .. } => {
+                            let _ = open::that(path);
+                        }
+                        _ => {}
+                    }
+                    true
+                })
+                .build()?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar la ventana de Tinta");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            // Apagado ordenado: guardar, cerrar túnel y conexiones.
+            let srv = app.try_state::<Server>().and_then(|s| s.lock().ok()?.take());
+            if let Some(srv) = srv {
+                tauri::async_runtime::block_on(async {
+                    let _ = tokio::time::timeout(Duration::from_secs(15), srv.stop()).await;
+                });
+            }
+        }
+    });
+}

@@ -15,6 +15,7 @@ import {
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
 import { openInviteDialog } from "./invite";
 import { h } from "./dom";
+import { askConfirm, askText } from "./ui";
 import { icons } from "./icons";
 import { PdfView } from "./pdf";
 
@@ -37,7 +38,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const who = await whoAmI().catch(() => ({ role: "local" as const, name: "" }));
   const role = who.role;
   if (role === "remote" && !hasSavedName()) {
-    const n = prompt("¿Cómo te llamas? (lo verán los demás junto a tu cursor)")?.trim();
+    const n = await askText("¿Cómo te llamas?", { label: "Lo verán los demás junto a tu cursor.", ok: "Entrar", required: true });
     if (n) saveUserName(n);
   }
   const me = localUser(who.name);
@@ -124,8 +125,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           class: `avatar${isMe ? " me" : ""}`,
           style: `background:${u.color}`,
           title: isMe ? `${u.name} (tú) · clic para cambiar tu nombre` : u.name,
-          onclick: isMe ? () => {
-            const n = prompt("Tu nombre visible para los demás:", u.name)?.trim();
+          onclick: isMe ? async () => {
+            const n = await askText("Tu nombre", { label: "Así te verán los demás.", value: u.name, ok: "Guardar" });
             if (n) { saveUserName(n); me.name = n; session?.provider.awareness.setLocalStateField("user", me); }
           } : undefined,
         }, initials);
@@ -334,7 +335,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     .replace(/[\s/\\:*?"<>|%~#{}$^&]+/g, "-").replace(/^[.-]+/, "").replace(/-+/g, "-") || "archivo";
 
   const newFile = async () => {
-    let name = prompt("Nombre del archivo nuevo (puede incluir carpetas, p. ej. capitulos/intro.tex):", "capitulo.tex")?.trim();
+    let name = await askText("Nuevo archivo", { label: "Puede incluir carpetas, p. ej. capitulos/intro.tex", value: "capitulo.tex", ok: "Crear" });
     if (!name) return;
     name = name.replace(/\\/g, "/").replace(/^\/+/, "");
     if (!/\.[a-z]+$/i.test(name)) name += ".tex";
@@ -357,7 +358,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       }
       const name = safeName(file.name);
       const exists = knownFiles.has(name);
-      if (exists && !confirm(`Ya existe «${name}». ¿Reemplazarlo?`)) continue;
+      if (exists && !(await askConfirm("Reemplazar archivo", `Ya existe «${name}». ¿Reemplazarlo por el que estás subiendo?`, "Reemplazar", true))) continue;
       setStatus(`Subiendo ${name}…`, "busy");
       try {
         await putFile(project, name, file, exists);

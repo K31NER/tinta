@@ -1,6 +1,7 @@
 // Ventana "Invitar": crea enlaces temporales (túnel de Cloudflare), los lista y revoca.
 import { createInvite, listInvites, revokeInvite, stopTunnel, type InviteInfo } from "./api";
 import { h } from "./dom";
+import { askConfirm } from "./ui";
 
 export function openInviteDialog(project: string): void {
   const linkBox = h("div", { class: "invite-link" });
@@ -68,7 +69,7 @@ export function openInviteDialog(project: string): void {
   });
 
   stopBtn.addEventListener("click", async () => {
-    if (!confirm("¿Cerrar el túnel? Todos los invitados se desconectarán y los enlaces dejarán de funcionar.")) return;
+    if (!(await askConfirm("¿Cerrar el túnel?", "Todos los invitados se desconectarán y los enlaces dejarán de funcionar.", "Cerrar túnel", true))) return;
     await stopTunnel();
     linkBox.replaceChildren();
     void refresh();

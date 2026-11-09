@@ -28,7 +28,7 @@ pub fn which(name: &str) -> Option<PathBuf> {
     None
 }
 
-fn install_hint(tool: &str) -> String {
+pub fn install_hint(tool: &str) -> String {
     match tool {
         "tectonic" => "  Windows: scoop install tectonic   (o: winget install TectonicTypesetting.Tectonic)\n  macOS:   brew install tectonic".into(),
         "cloudflared" => "  Windows: winget install Cloudflare.cloudflared   (o: scoop install cloudflared)\n  macOS:   brew install cloudflared".into(),

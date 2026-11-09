@@ -283,7 +283,29 @@ pub fn origin_ok(h: &HeaderMap, scheme: &str, allowed: &[String]) -> bool {
         .is_some_and(|o| allowed.iter().any(|a| a.eq_ignore_ascii_case(o)))
 }
 
-pub async fn run(cfg: Config, open_browser: bool) -> Result<()> {
+/// Servidor en marcha. `stop()` lo apaga en orden: cierra conexiones y túnel y guarda.
+pub struct Running {
+    pub url: String,
+    pub port: u16,
+    pub root: PathBuf,
+    shutdown: CancellationToken,
+    task: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl Running {
+    /// Termina cuando el servidor se detiene (por `stop()` o por un error).
+    pub async fn wait(&mut self) -> Result<()> {
+        (&mut self.task).await.context("el servidor terminó de forma inesperada")?
+    }
+
+    pub async fn stop(mut self) -> Result<()> {
+        self.shutdown.cancel();
+        self.wait().await
+    }
+}
+
+/// Abre los puertos y arranca el servidor en segundo plano.
+pub async fn start(cfg: Config) -> Result<Running> {
     let state = build_state(cfg)?;
     let addr = SocketAddr::from(([127, 0, 0, 1], state.cfg.port));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -292,18 +314,10 @@ pub async fn run(cfg: Config, open_browser: bool) -> Result<()> {
     // Listener remoto: también solo en 127.0.0.1; únicamente cloudflared lo usa.
     let remote_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     state.set_remote_port(remote_listener.local_addr()?.port());
+    let port = listener.local_addr()?.port();
 
-    let url = format!("http://127.0.0.1:{}/", addr.port());
-    println!("Tinta escuchando en {url}");
-    println!("Proyectos en {}", state.root.display());
-    println!("Pulsa Ctrl+C para salir.");
-    if open_browser {
-        if let Err(e) = open::that(&url) {
-            eprintln!("No se pudo abrir el navegador ({e}); abre {url} a mano.");
-        }
-    }
     let collab = state.collab.clone();
-    let _watcher = match crate::collab::watch::spawn(state.root.clone(), collab.clone()) {
+    let watcher = match crate::collab::watch::spawn(state.root.clone(), collab.clone()) {
         Ok(w) => Some(w),
         Err(e) => {
             eprintln!("Aviso: no se pudo vigilar la carpeta de proyectos ({e}); los cambios externos no se reflejarán.");
@@ -316,22 +330,41 @@ pub async fn run(cfg: Config, open_browser: bool) -> Result<()> {
         .with_graceful_shutdown(shutdown.clone().cancelled_owned());
     let remote = axum::serve(remote_listener, remote_router(state.clone()))
         .with_graceful_shutdown(shutdown.clone().cancelled_owned());
-    let servers = async { tokio::try_join!(local.into_future(), remote.into_future()) };
+    let root = state.root.clone();
+    let task = tokio::spawn(async move {
+        let _watcher = watcher;
+        let served = tokio::try_join!(local.into_future(), remote.into_future());
+        state.shutdown.cancel();
+        // Cerrar el túnel (mata cloudflared) y revocar todo.
+        state.stop_tunnel().await;
+        // Guardar lo que quede pendiente en las salas abiertas.
+        for room in collab.rooms() {
+            if let Err(e) = room.save() {
+                eprintln!("No se pudo guardar {}: {e}", room.path.display());
+            }
+        }
+        served?;
+        Ok(())
+    });
+    Ok(Running { url: format!("http://127.0.0.1:{port}/"), port, root, shutdown, task })
+}
 
+/// Modo terminal: arranca, abre el navegador y espera a Ctrl+C.
+pub async fn run(cfg: Config, open_browser: bool) -> Result<()> {
+    let mut srv = start(cfg).await?;
+    println!("Tinta escuchando en {}", srv.url);
+    println!("Proyectos en {}", srv.root.display());
+    println!("Pulsa Ctrl+C para salir.");
+    if open_browser {
+        if let Err(e) = open::that(&srv.url) {
+            eprintln!("No se pudo abrir el navegador ({e}); abre {} a mano.", srv.url);
+        }
+    }
     tokio::select! {
-        r = servers => { r?; }
+        r = srv.wait() => r,
         _ = tokio::signal::ctrl_c() => {
             println!("\nCerrando Tinta…");
-            shutdown.cancel(); // cierra WebSocket y deja de aceptar conexiones
+            srv.stop().await
         }
     }
-    // Cerrar el túnel (mata cloudflared) y revocar todo.
-    state.stop_tunnel().await;
-    // Guardar lo que quede pendiente en las salas abiertas.
-    for room in collab.rooms() {
-        if let Err(e) = room.save() {
-            eprintln!("No se pudo guardar {}: {e}", room.path.display());
-        }
-    }
-    Ok(())
 }

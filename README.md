@@ -24,7 +24,31 @@ La primera compilación tarda un poco más: Tectonic descarga una sola vez los p
 
 ## Instalación
 
-### Opción A: binario ya compilado
+Tinta viene de dos formas, con exactamente el mismo editor:
+
+- **App de escritorio**, recomendada: se abre en su propia ventana, sin navegador ni terminal. Al cerrar la ventana se guarda todo y se cierran el túnel y las invitaciones.
+- **Programa de terminal** (`tinta`): abre el editor en tu navegador y se cierra con Ctrl+C. Es útil para scripts o si prefieres el navegador.
+
+### App de escritorio
+
+Descarga el instalador de tu sistema desde **Releases**, o desde los artefactos de *Actions*:
+
+- **Windows:** `Tinta_x.y.z_x64-setup.exe`, que se instala solo para tu usuario y sin permisos de administrador (también hay un `.msi`).
+- **macOS:** `Tinta_macos-arm64.dmg` (Apple Silicon) o `Tinta_macos-x64.dmg` (Intel). Arrastra **Tinta** a *Aplicaciones* y, como la app no está firmada, ejecuta una vez:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Tinta.app
+  ```
+
+La app no lleva un navegador dentro: usa el motor web del sistema, que es **WebView2** en Windows (ya viene con Windows 10 y 11) y **WebKit** en macOS. Por eso el instalador ocupa unos 4 MB.
+
+Sigue necesitando `tectonic`, y `cloudflared` para invitar (ver *Requisitos*). En macOS, la app los busca también en las carpetas de Homebrew (`/opt/homebrew/bin` y `/usr/local/bin`).
+
+- **Si abres la app dos veces,** se enfoca la ventana que ya estaba abierta.
+- **Si el puerto 4646 está ocupado** (por ejemplo, porque `tinta` está abierto en una terminal), la app usa el siguiente puerto libre.
+- **El botón de descargar** guarda el PDF en tu carpeta *Descargas* y lo abre.
+
+### Programa de terminal: binario ya compilado
 
 Descarga el paquete de tu sistema desde la página **Releases** del repositorio (o, si aún no hay release, desde los artefactos de la última ejecución de *Actions*):
 
@@ -43,7 +67,7 @@ xattr -d com.apple.quarantine tinta   # el binario no está firmado; sin esto, G
 sudo mv tinta /usr/local/bin/
 ```
 
-### Opción B: compilar desde el código
+### Compilar desde el código
 
 Necesitas Rust estable (<https://rustup.rs>) y Node.js 20 o superior.
 
@@ -51,7 +75,12 @@ Necesitas Rust estable (<https://rustup.rs>) y Node.js 20 o superior.
 cd web && npm ci && npm run build && cd ..
 cargo build --release
 # el binario queda en target/release/tinta (o tinta.exe en Windows)
+
+# App de escritorio e instaladores (en target/release/bundle/)
+cd desktop && ../web/node_modules/.bin/tauri build
 ```
+
+En macOS, la app de escritorio necesita las herramientas de línea de comandos de Xcode (`xcode-select --install`).
 
 El frontend (CodeMirror, Yjs, PDF.js) se empaqueta dentro del binario: no se usa ningún CDN en tiempo de ejecución.
 
@@ -68,7 +97,7 @@ tinta --dir D:\Latex --port 5000 open
 
 Cada proyecto es una subcarpeta de `~/Tinta` (en Windows, `C:\Users\<tú>\Tinta`). El archivo principal es `main.tex`; si no existe, Tinta usa el primer `.tex` de la raíz (por orden alfabético) que contenga `\documentclass`.
 
-Pulsa **Ctrl+C** en la terminal para cerrar Tinta. Al cerrarlo se guarda todo, se cierra el túnel y dejan de funcionar todos los enlaces de invitación.
+Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) para cerrar Tinta. Al cerrarlo se guarda todo, se cierra el túnel y dejan de funcionar todos los enlaces de invitación.
 
 ### En el editor
 
@@ -97,7 +126,10 @@ max_upload_mb = 20            # tamaño máximo de un archivo subido o editado
 tex_check = true              # comprobación de seguridad del código antes de compilar (ver abajo)
 ```
 
-`--dir` y `--port` en la línea de comandos tienen prioridad sobre el archivo.
+El orden de prioridad es:
+1. `--dir` y `--port` en la línea de comandos.
+2. Las variables de entorno `TINTA_DIR` y `TINTA_PORT`, que también valen para la app de escritorio.
+3. El archivo de configuración.
 
 ## Invitar a alguien
 
@@ -157,6 +189,7 @@ Lo que se ha hecho:
   - Documentos colaborativos con CRDT `yrs`, a los que el navegador se conecta mediante el protocolo de `y-websocket`.
   - `notify` vigila el disco; los cambios externos se convierten en operaciones del CRDT con `similar`, con una fusión a tres bandas contra el último estado guardado.
   - Tectonic y `cloudflared` se ejecutan como procesos hijos.
+- **App de escritorio** (`desktop/`): Tauri 2. Arranca el mismo servidor dentro del proceso y lo muestra en una ventana con el WebView del sistema; la ventana solo puede navegar a `127.0.0.1` (los enlaces externos se abren en tu navegador) y no recibe ningún permiso de Tauri.
 - **Frontend:** TypeScript sin framework (CodeMirror 6, Yjs, `y-codemirror.next`, PDF.js), empaquetado con esbuild e incrustado en el binario con `rust-embed`.
 - **Pruebas:** `cargo test` cubre las rutas de la API, los tokens y sesiones de invitado, el *path traversal*, el filtro de LaTeX, la sincronización con el disco (escribir mientras el archivo cambia en el disco sin perder texto), la compilación y SyncTeX. Las pruebas que necesitan Tectonic se omiten si no está instalado.
 

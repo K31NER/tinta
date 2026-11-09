@@ -220,3 +220,10 @@ input.field:focus { border-color: var(--text); }
 .image-view .snippet { display: flex; gap: 8px; align-items: center; max-width: 100%; }
 .image-view code { font-family: var(--mono); font-size: 12.5px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; overflow: auto; white-space: nowrap; }
 .image-view .muted { margin: 0; }
+
+/* ───────── Diálogos propios ───────── */
+.small-modal { width: min(420px, calc(100vw - 32px)); }
+.small-modal h2 { margin-bottom: 8px; }
+.small-modal p { margin: 0 0 14px; }
+.small-modal .field { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }

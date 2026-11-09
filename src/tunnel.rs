@@ -38,7 +38,11 @@ impl Tunnel {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .context("no se pudo ejecutar cloudflared")?;
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => anyhow::anyhow!("Para invitar hace falta cloudflared y no está instalado. Instálalo con:
+{}", crate::deps::install_hint("cloudflared")),
+                _ => anyhow::anyhow!("no se pudo ejecutar cloudflared: {e}"),
+            })?;
 
         #[cfg(windows)]
         let job = windows_job(&child);

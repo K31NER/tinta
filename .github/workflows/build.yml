@@ -1,4 +1,4 @@
-# Compila y prueba Tinta en Windows x64, macOS arm64 y macOS x64.
+# Compila y prueba Tinta (CLI y app de escritorio) en Windows x64, macOS arm64 y macOS x64.
 # En cada push/PR deja los binarios como artefactos; al publicar una etiqueta
 # vX.Y.Z crea una Release de GitHub con los tres paquetes adjuntos.
 name: build
@@ -86,12 +86,29 @@ jobs:
           cp target/${{ matrix.target }}/release/tinta README.md LICENSE "$dir"
           tar -czf "$dir.tar.gz" "$dir"
 
+      # App de escritorio (Tauri): instaladores .exe/.msi en Windows y .dmg en macOS.
+      - name: App de escritorio
+        working-directory: desktop
+        shell: bash
+        run: ../web/node_modules/.bin/tauri build --target ${{ matrix.target }} --ci
+
+      - name: Recoger instaladores
+        shell: bash
+        run: |
+          mkdir -p installers
+          b=target/${{ matrix.target }}/release/bundle
+          cp $b/nsis/*.exe $b/msi/*.msi installers/ 2>/dev/null || true
+          for f in $b/dmg/*.dmg; do [ -e "$f" ] && cp "$f" "installers/Tinta_${{ matrix.name }}.dmg"; done
+          ls -la installers
+          test -n "$(ls installers)"
+
       - uses: actions/upload-artifact@v4
         with:
           name: tinta-${{ matrix.name }}
           path: |
             tinta-${{ matrix.name }}.zip
             tinta-${{ matrix.name }}.tar.gz
+            installers/*
           if-no-files-found: error
 
   release:

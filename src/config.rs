@@ -56,11 +56,14 @@ impl Config {
             }
             _ => FileConfig::default(),
         };
-        let dir = cli_dir.or(file.dir).unwrap_or_else(default_dir);
+        // Prioridad: línea de comandos > variables de entorno > archivo > valor por defecto.
+        let env_dir = std::env::var_os("TINTA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+        let env_port = std::env::var("TINTA_PORT").ok().and_then(|v| v.parse().ok());
+        let dir = cli_dir.or(env_dir).or(file.dir).unwrap_or_else(default_dir);
         let dir = if dir.is_relative() { std::env::current_dir()?.join(dir) } else { dir };
         Ok(Self {
             dir,
-            port: cli_port.or(file.port).unwrap_or(DEFAULT_PORT),
+            port: cli_port.or(env_port).or(file.port).unwrap_or(DEFAULT_PORT),
             compile_timeout_secs: file.compile_timeout_secs.unwrap_or(60),
             max_upload_bytes: file.max_upload_mb.unwrap_or(20) * 1024 * 1024,
             tex_check: file.tex_check.unwrap_or(true),
