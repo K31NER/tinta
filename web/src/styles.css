@@ -67,7 +67,12 @@
   }
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overscroll-behavior: none; }
+/* En el editor la página nunca se desplaza entera: solo el código y el PDF. */
+body:has(.workspace) { overflow: hidden; }
+/* Sin «rebote» al llegar al final del código o del PDF con el touchpad (WebView2 lo
+   pasaba a la ventana entera y dejaba ver una franja negra arriba o abajo). */
+.workspace *, .viewer * { overscroll-behavior: none; }
 #app { height: 100%; }
 a { color: inherit; }
 ::selection { background: var(--selection); }
@@ -190,7 +195,7 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc
 }
 
 /* ───────── Editor ───────── */
-.workspace { display: grid; grid-template-rows: 48px 1fr; height: 100%; }
+.workspace { display: grid; grid-template-rows: 48px minmax(0, 1fr); height: 100%; overflow: hidden; }
 .topbar {
   display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; min-width: 0; position: relative; z-index: 5;
   border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg-soft) 88%, transparent); backdrop-filter: saturate(180%) blur(20px);

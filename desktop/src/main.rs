@@ -60,7 +60,14 @@ async fn start_server() -> anyhow::Result<Running> {
 fn open_window(app: &tauri::AppHandle, label: &str, url: Url, origin: String, size: (f64, f64)) -> tauri::Result<()> {
     let nav_origin = origin.clone();
     let handle = app.clone();
-    WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url));
+    // Sin el «rebote» del touchpad (dejaba ver una franja negra al pasarse del final
+    // del código o del PDF). Las tres primeras son las que Tauri pone por defecto.
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,ElasticOverscroll",
+    );
+    builder
         .title("Tinta")
         .inner_size(size.0, size.1)
         .min_inner_size(480.0, 360.0)
