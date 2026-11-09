@@ -4,18 +4,17 @@ import { EditorState } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { tags as t } from "@lezer/highlight";
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
-  compile, createFolder, fetchPdf, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
+  compile, createFolder, deleteEntry, fetchPdf, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
   type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
 import { openInviteDialog } from "./invite";
 import { h } from "./dom";
-import { askConfirm, askText } from "./ui";
+import { askConfirm, askText, contextMenu } from "./ui";
 import { openChartTool } from "./tools/chart";
 import type { ToolContext } from "./tools/common";
 import { DATA_EXT } from "./tools/data";
@@ -30,15 +29,38 @@ const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
 const MMD_EXT = /\.mmd$/i;
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
 
+// Colores del código: suaves y con poco contraste entre sí, para leer durante horas.
 const lightHighlight = HighlightStyle.define([
-  { tag: t.keyword, color: "#8250df" },
-  { tag: [t.tagName, t.typeName], color: "#0550ae" },
-  { tag: t.atom, color: "#0a3069" },
-  { tag: t.bracket, color: "#57606a" },
-  { tag: t.comment, color: "#8c959f", fontStyle: "italic" },
-  { tag: [t.number, t.string], color: "#116329" },
-  { tag: t.variableName, color: "#953800" },
+  { tag: t.keyword, color: "#8a4fd8" },
+  { tag: [t.tagName, t.typeName], color: "#2563c9" },
+  { tag: t.atom, color: "#b4572e" },
+  { tag: t.bracket, color: "#8e8e93" },
+  { tag: t.comment, color: "#9a9aa0", fontStyle: "italic" },
+  { tag: [t.number, t.string], color: "#2f8a55" },
+  { tag: t.variableName, color: "#b4572e" },
 ]);
+const darkHighlight = HighlightStyle.define([
+  { tag: t.keyword, color: "#c3a6ff" },
+  { tag: [t.tagName, t.typeName], color: "#7fb2ff" },
+  { tag: t.atom, color: "#f0b88a" },
+  { tag: t.bracket, color: "#7c7c84" },
+  { tag: t.comment, color: "#6e6e78", fontStyle: "italic" },
+  { tag: [t.number, t.string], color: "#9ad3a0" },
+  { tag: t.variableName, color: "#f0b88a" },
+]);
+const editorTheme = (isDark: boolean) => [
+  EditorView.theme({
+    "&": { color: "var(--text)", backgroundColor: "var(--bg)" },
+    ".cm-content": { caretColor: "var(--accent)" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection":
+      { backgroundColor: "var(--selection) !important" },
+    ".cm-matchingBracket": { backgroundColor: "var(--bg-hover)", outline: "1px solid var(--border-strong)", color: "inherit !important" },
+    ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, #ffcc00 30%, transparent)" },
+    ".cm-foldPlaceholder": { backgroundColor: "var(--bg-hover)", border: "none", color: "var(--muted)" },
+  }, { dark: isDark }),
+  syntaxHighlighting(isDark ? darkHighlight : lightHighlight),
+];
 
 export async function renderEditor(root: HTMLElement, project: string): Promise<void> {
   document.title = `${project} · Tinta`;
@@ -56,6 +78,46 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const previewBackBtn = h("button", { class: "btn ghost small preview-back", hidden: true, title: "El PDF está abierto en otra ventana; clic para verlo también aquí" });
   const connDot = h("span", { class: "conn", title: "Desconectado" });
   const presence = h("div", { class: "presence" });
+  // «Seguir el cursor»: mientras está activo, la parte del PDF de la línea donde
+  // está el cursor queda marcada en azul y se actualiza al moverse.
+  let follow = (() => { try { return localStorage.getItem("tinta.followCursor") === "1"; } catch { return false; } })();
+  const followBtn = h("button", { class: "btn ghost" }, icons.locate());
+  const paintFollow = () => {
+    followBtn.classList.toggle("on", follow);
+    followBtn.setAttribute("aria-pressed", String(follow));
+    followBtn.title = follow
+      ? "Siguiendo el cursor en el PDF (clic para desactivar)"
+      : "Seguir el cursor en el PDF: marca en azul la parte de la línea donde escribes (Alt+Enter: ir una vez)";
+  };
+  paintFollow();
+  let followKey = "";
+  let followGen = 0;
+  let followT: number | undefined;
+  const followNow = async (force: boolean) => {
+    if (!follow || !session || !TEXT_EXT.test(currentPath)) return;
+    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    const key = `${currentPath}:${line}`;
+    if (!force && key === followKey) return;
+    followKey = key;
+    const gen = ++followGen;
+    try {
+      const r = await synctexView(project, currentPath, line);
+      if (gen === followGen && follow) pdf.highlight(r, true);
+    } catch {
+      if (gen === followGen) pdf.clearMark(); // línea sin texto en el PDF (preámbulo, comentario…)
+    }
+  };
+  const scheduleFollow = (force = false, ms = 120) => {
+    if (!follow) return;
+    clearTimeout(followT);
+    followT = window.setTimeout(() => void followNow(force), ms);
+  };
+  followBtn.addEventListener("click", () => {
+    follow = !follow;
+    try { localStorage.setItem("tinta.followCursor", follow ? "1" : "0"); } catch { /* sin almacenamiento */ }
+    paintFollow();
+    if (follow) scheduleFollow(true, 0); else pdf.clearMark();
+  });
   const compileBtn = h("button", { class: "btn primary", title: "Compilar (Ctrl+S)" }, icons.play(), "Compilar");
   const fileList = h("ul", { class: "file-list" });
   const outlineList = h("ul", { class: "outline" });
@@ -107,7 +169,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     pages.textContent = parts.join(" · ");
     pages.title = "Palabras del PDF compilado (sin contar números sueltos)";
   };
-  pdf.onPages = (n) => { pageCount = n; renderPages(); };
+  pdf.onPages = (n) => { pageCount = n; renderPages(); scheduleFollow(true, 300); };
   pdf.onWords = (w) => { wordCount = w; renderPages(); };
   const pdfUrl = `/api/projects/${encodeURIComponent(project)}/pdf`;
 
@@ -137,7 +199,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           h("span", { class: "spacer" }),
           h("button", { class: "btn ghost", title: "Alejar", onclick: () => pdf.setZoom(-0.1) }, icons.zoomOut()),
           h("button", { class: "btn ghost", title: "Acercar", onclick: () => pdf.setZoom(0.1) }, icons.zoomIn()),
-          h("button", { class: "btn ghost", title: "Ver en el PDF la línea del cursor (Alt+Enter)", onclick: () => void syncToPdf() }, icons.locate()),
+          followBtn,
           h("button", {
             class: "btn ghost", title: "Abrir el PDF en otra ventana (lectura o presentación; se actualiza al compilar)",
             onclick: () => { window.open(`/p/${encodeURIComponent(project)}/vista`, `tinta-vista-${project}`, "popup,width=1100,height=850"); },
@@ -206,11 +268,11 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       extensions: [
         basicSetup,
         StreamLanguage.define(stex),
-        dark() ? oneDark : syntaxHighlighting(lightHighlight),
+        editorTheme(dark()),
         EditorView.lineWrapping,
         yCollab(s.text, s.provider.awareness, { undoManager }),
         latexAssist(sym),
-        EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) markOutline(); }),
+        EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) { markOutline(); scheduleFollow(); } }),
         keymap.of([
           { key: "Mod-s", preventDefault: true, run: () => { void compileNow(); return true; } },
           { key: "Alt-Enter", preventDefault: true, run: () => { void syncToPdf(); return true; } },
@@ -221,6 +283,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     renderPresence();
     view.focus();
     markOutline();
+    scheduleFollow(true);
   };
 
   // ── Compilación (el servidor compila solo tras guardar; los resultados llegan por eventos) ──
@@ -458,6 +521,71 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     for (const b of fileList.querySelectorAll<HTMLElement>("button[data-path]")) b.classList.toggle("active", b.dataset.path === currentPath);
   };
 
+  const delBtn = (path: string, isDir: boolean) => h("button", {
+    class: "row-del", title: isDir ? `Eliminar la carpeta ${path}/` : `Eliminar ${path}`, "aria-label": `Eliminar ${path}`,
+    onclick: (e: Event) => { e.stopPropagation(); void removeEntry(path, isDir); },
+  }, icons.trash());
+
+  // Clic derecho en el árbol: menú propio (abrir, copiar, eliminar).
+  fileList.addEventListener("contextmenu", (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>("li > button[data-path], li > button[data-dir]");
+    if (!btn) return;
+    e.preventDefault();
+    const path = btn.dataset.path ?? btn.dataset.dir!;
+    const isDir = !btn.dataset.path;
+    const copy = (text: string, what: string) => void navigator.clipboard.writeText(text)
+      .then(() => setStatus(`${what} copiado`, "ok"), () => setStatus("No se pudo copiar", "err"));
+    const items: Parameters<typeof contextMenu>[2] = [];
+    if (isDir) {
+      items.push({ label: "Usar como destino", icon: icons.folder(), run: () => setTarget(path) });
+    } else {
+      items.push({ label: "Abrir", icon: icons.file(), run: () => btn.click() });
+      if (IMG_EXT.test(path)) items.push({ label: "Copiar \\includegraphics", icon: icons.image(), run: () => copy(`\\includegraphics[width=\\linewidth]{${path}}`, "Código") });
+      else if (path.endsWith(".tex")) items.push({ label: "Copiar \\input", icon: icons.file(), run: () => copy(`\\input{${path.replace(/\.tex$/, "")}}`, "Código") });
+    }
+    items.push({ label: "Copiar ruta", icon: icons.copy(), run: () => copy(path, "Ruta") }, "sep",
+      { label: isDir ? "Eliminar carpeta" : "Eliminar", icon: icons.trash(), danger: true, run: () => void removeEntry(path, isDir) });
+    contextMenu(e.clientX, e.clientY, items);
+  });
+
+  /** Mueve a la papelera del sistema un archivo o carpeta (con confirmación). */
+  const removeEntry = async (path: string, isDir: boolean) => {
+    const inside = (p: string | null) => !!p && (p === path || p.startsWith(path + "/"));
+    const what = isDir ? `La carpeta «${path}/» y todo lo que contiene se moverán` : `«${path}» se moverá`;
+    const warnMain = inside(mainPath) ? " Ojo: es el archivo principal del documento; sin él no se podrá compilar." : "";
+    const ok = await askConfirm(isDir ? "¿Eliminar la carpeta?" : "¿Eliminar el archivo?",
+      `${what} a la Papelera de tu sistema; podrás recuperarlo desde ahí.${warnMain}`, "Mover a la papelera", true);
+    if (!ok) return;
+    // Si está abierto aquí, cerrarlo antes (el servidor no borra lo que se está editando).
+    if (inside(currentPath)) {
+      session?.destroy();
+      session = null;
+      currentPath = "";
+      editorHost.replaceChildren(h("div", { class: "loading" }, "Eliminando…"));
+    }
+    for (let i = 0; ; i++) {
+      try {
+        await deleteEntry(project, path);
+        break;
+      } catch (e) {
+        const msg = (e as Error).message;
+        // La conexión del editor tarda un instante en cerrarse: reintentar un poco.
+        if (i < 10 && /abierto en el editor/.test(msg) && !session) { await new Promise((r) => setTimeout(r, 250)); continue; }
+        setStatus(msg, "err");
+        await refreshFiles();
+        return;
+      }
+    }
+    if (inside(targetDir)) setTarget("");
+    await refreshFiles();
+    if (!currentPath) {
+      const next = mainPath && knownFiles.has(mainPath) ? mainPath : [...knownFiles].find((f) => TEXT_EXT.test(f));
+      if (next) await openFile(next);
+      else editorHost.replaceChildren(h("div", { class: "loading" }, "No hay archivos .tex. Crea uno con el botón de arriba."));
+    }
+    setStatus(`«${path}» movido a la papelera`, "ok");
+  };
+
   const renderFiles = (files: FileEntry[], main: string | null, dirs: string[] = []) => {
     mainPath = main;
     const shown = files.filter((f) => TEXT_EXT.test(f.path) || IMG_EXT.test(f.path) || MMD_EXT.test(f.path) || DATA_EXT.test(f.path)).map((f) => f.path);
@@ -498,6 +626,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
               setTarget(key);
             },
           }, icons.chevron(), icons.folder(), h("span", {}, name)),
+          delBtn(key, true),
           h("ul", {}, ...build(d.dirs.get(name)!, `${key}/`)),
         );
         return li;
@@ -510,7 +639,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           onclick: () => void (MMD_EXT.test(path) ? openDiagramTool(toolCtx, path) : isTool ? openChartTool(toolCtx, path) : openFile(path)),
         }, MMD_EXT.test(path) ? icons.diagram() : isTool ? icons.table() : TEXT_EXT.test(path) ? icons.file() : icons.image(), h("span", {}, path.slice(prefix.length)));
         if (path === main) b.append(h("span", { class: "main-badge" }, "main"));
-        return h("li", {}, b);
+        return h("li", { class: "file" }, b, delBtn(path, false));
       }),
     ];
     fileList.replaceChildren(...build(tree, ""));

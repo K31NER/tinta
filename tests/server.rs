@@ -181,3 +181,30 @@ async fn create_folders() {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["dirs"], serde_json::json!(["figuras", "figuras/graficas"]));
 }
+
+#[tokio::test]
+async fn delete_files() {
+    let (t, app) = app();
+    app.clone().oneshot(req("POST", "/api/projects", H, O, r#"{"name":"tesis"}"#)).await.unwrap();
+    std::fs::create_dir_all(t.path().join("tesis/figuras")).unwrap();
+    std::fs::write(t.path().join("tesis/figuras/mal.png"), b"x").unwrap();
+    std::fs::write(t.path().join("fuera.txt"), b"x").unwrap();
+    let del = |p: &str| req("DELETE", &format!("/api/projects/tesis/file?path={p}"), H, O, "");
+
+    // Fuera del proyecto, oculto, absoluto o vacío → 400; no existe → 404.
+    for bad in ["..%2Ffuera.txt", "figuras%2F..%2F..%2Ffuera.txt", ".tinta", "%2Fabs", ""] {
+        let r = app.clone().oneshot(del(bad)).await.unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert!(t.path().join("fuera.txt").exists());
+    let r = app.clone().oneshot(del("figuras%2Fno.png")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    // Sin Origin no se puede (CSRF).
+    let r = app.clone().oneshot(req("DELETE", "/api/projects/tesis/file?path=figuras%2Fmal.png", H, None, "")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    // Borrado de verdad (a la papelera del sistema).
+    let r = app.clone().oneshot(del("figuras%2Fmal.png")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(!t.path().join("tesis/figuras/mal.png").exists());
+    assert!(t.path().join("tesis/figuras").is_dir());
+}

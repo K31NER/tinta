@@ -146,3 +146,8 @@ export interface Symbols { labels: Label[]; bib: BibEntry[]; outline: Heading[] 
 export async function symbols(name: string): Promise<Symbols> {
   return (await check(await fetch(`${p(name)}/symbols`, { cache: "no-store" }))).json();
 }
+
+/** Mueve un archivo o carpeta del proyecto a la papelera del sistema. */
+export async function deleteEntry(name: string, path: string): Promise<void> {
+  await check(await fetch(fileUrl(name, path), { method: "DELETE" }));
+}

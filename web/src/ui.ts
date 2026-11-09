@@ -57,3 +57,34 @@ export async function askConfirm(title: string, message: string, ok = "Aceptar",
   });
   return v === true;
 }
+
+export interface MenuItem { label: string; icon?: Element; danger?: boolean; run: () => void }
+
+/** Menú contextual propio (sustituye al del navegador) en la posición del ratón. */
+export function contextMenu(x: number, y: number, items: (MenuItem | "sep")[]): void {
+  document.querySelector(".ctx-menu")?.remove();
+  const menu = h("div", { class: "ctx-menu", role: "menu" });
+  for (const it of items) {
+    if (it === "sep") { menu.append(h("div", { class: "ctx-sep" })); continue; }
+    menu.append(h("button", {
+      class: `ctx-item${it.danger ? " danger" : ""}`, role: "menuitem",
+      onclick: () => { close(); it.run(); },
+    }, it.icon ?? null, h("span", {}, it.label)));
+  }
+  const close = () => {
+    menu.remove();
+    window.removeEventListener("pointerdown", outside, true);
+    window.removeEventListener("keydown", esc, true);
+    window.removeEventListener("blur", close);
+  };
+  const outside = (e: Event) => { if (!menu.contains(e.target as Node)) close(); };
+  const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+  (menu.querySelector("button") as HTMLElement | null)?.focus();
+  window.addEventListener("pointerdown", outside, true);
+  window.addEventListener("keydown", esc, true);
+  window.addEventListener("blur", close);
+}

@@ -60,23 +60,36 @@ export class PdfView {
   }
 
   /** Resalta un rectángulo (en bp) y lo centra en la vista. */
-  highlight(rect: PdfRect): void {
+  /**
+   * Marca en azul la zona del PDF. `live`: marca fija (modo «seguir el cursor»),
+   * que solo desplaza la vista si la zona no está ya a la vista.
+   */
+  highlight(rect: PdfRect, live = false): void {
     const page = this.el.querySelector<HTMLElement>(`.pdf-page[data-page="${rect.page}"]`);
     const width = this.pageWidths[rect.page - 1];
     if (!page || !width) return;
     const k = page.clientWidth / width;
-    this.el.querySelectorAll(".sync-mark").forEach((m) => m.remove());
+    this.clearMark();
     const mark = document.createElement("div");
-    mark.className = "sync-mark";
+    mark.className = live ? "sync-mark live" : "sync-mark";
     const pad = 3;
     Object.assign(mark.style, {
       left: `${rect.x * k - pad}px`, top: `${rect.y * k - pad}px`,
       width: `${rect.w * k + 2 * pad}px`, height: `${rect.h * k + 2 * pad}px`,
     });
     page.append(mark);
-    const top = page.offsetTop + rect.y * k - this.el.clientHeight / 2;
-    this.el.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
-    window.setTimeout(() => mark.remove(), 2200);
+    const y0 = page.offsetTop + rect.y * k;
+    const y1 = y0 + rect.h * k;
+    const view0 = this.el.scrollTop, view1 = view0 + this.el.clientHeight;
+    const visible = y0 >= view0 + 24 && y1 <= view1 - 24;
+    if (!live || !visible) {
+      this.el.scrollTo({ top: Math.max(0, y0 - this.el.clientHeight / 2), behavior: "smooth" });
+    }
+    if (!live) window.setTimeout(() => mark.remove(), 2200);
+  }
+
+  clearMark(): void {
+    this.el.querySelectorAll(".sync-mark").forEach((m) => m.remove());
   }
 
   /** Renderiza conservando la posición de scroll (sin parpadeo). */

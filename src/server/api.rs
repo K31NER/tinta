@@ -70,7 +70,7 @@ pub fn project_routes() -> Router<Shared> {
     Router::new()
         .route("/api/me", get(me))
         .route("/api/projects/{name}/files", get(list_files))
-        .route("/api/projects/{name}/file", get(read_file).put(write_file))
+        .route("/api/projects/{name}/file", get(read_file).put(write_file).delete(delete_file))
         .route("/api/projects/{name}/folder", post(create_folder))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
@@ -155,6 +155,30 @@ async fn create_folder(
         Some(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
         None => ApiError(StatusCode::CONFLICT, e.to_string()),
     })?;
+    st.collab.hub(&dir).send(json!({ "type": "files_changed" }));
+    Ok(Json(json!({ "path": rel })))
+}
+
+/// Borra (a la papelera del sistema) un archivo o carpeta. No se permite si
+/// alguien lo está editando: su sala lo volvería a guardar.
+async fn delete_file(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    if st.collab.in_use(&dir, q.path.trim_end_matches('/')) {
+        return Err(ApiError(StatusCode::CONFLICT, "está abierto en el editor (tuyo o de un invitado); abre otro archivo y vuelve a intentarlo".into()));
+    }
+    let d = dir.clone();
+    let rel = tokio::task::spawn_blocking(move || projects::trash_entry(&d, &q.path))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| match e.downcast_ref::<PathError>() {
+            Some(PathError::NotFound) => ApiError(StatusCode::NOT_FOUND, "no existe".into()),
+            Some(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+            None => ApiError(StatusCode::CONFLICT, e.to_string()),
+        })?;
     st.collab.hub(&dir).send(json!({ "type": "files_changed" }));
     Ok(Json(json!({ "path": rel })))
 }
@@ -294,12 +318,30 @@ fn sanitize(s: &str) -> String {
 
 // ── SyncTeX ──
 
-fn load_synctex(dir: &std::path::Path) -> ApiResult<crate::synctex::SyncTex> {
+/// Datos de SyncTeX ya leídos, por archivo; se releen solo si cambia el archivo
+/// (fecha y tamaño). El editor los pide a menudo al «seguir el cursor».
+type SyncCache = std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, u64, std::sync::Arc<crate::synctex::SyncTex>)>>;
+static SYNCTEX_CACHE: std::sync::LazyLock<SyncCache> = std::sync::LazyLock::new(Default::default);
+
+fn load_synctex(dir: &std::path::Path) -> ApiResult<std::sync::Arc<crate::synctex::SyncTex>> {
     let main = projects::main_file(dir).ok_or(PathError::NotFound)?;
     let gz = compile::build_dir(dir).join(format!("{}.synctex.gz", main.trim_end_matches(".tex")));
+    let missing = || ApiError(StatusCode::NOT_FOUND, "aún no hay datos de SyncTeX; compila primero".into());
+    let meta = std::fs::metadata(&gz).map_err(|_| missing())?;
+    let stamp = (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len());
+    if let Some((m, l, s)) = SYNCTEX_CACHE.lock().unwrap().get(&gz) {
+        if (*m, *l) == stamp {
+            return Ok(s.clone());
+        }
+    }
     let sandbox = compile::sandbox::sandbox_dir(dir);
-    crate::synctex::SyncTex::load(&gz, &sandbox)
-        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "aún no hay datos de SyncTeX; compila primero".into()))
+    let s = std::sync::Arc::new(crate::synctex::SyncTex::load(&gz, &sandbox).map_err(|_| missing())?);
+    let mut cache = SYNCTEX_CACHE.lock().unwrap();
+    if cache.len() >= 16 {
+        cache.clear();
+    }
+    cache.insert(gz, (stamp.0, stamp.1, s.clone()));
+    Ok(s)
 }
 
 #[derive(Deserialize)]

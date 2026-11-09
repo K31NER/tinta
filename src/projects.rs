@@ -191,6 +191,28 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<PathBuf> {
     Ok(to)
 }
 
+/// Mueve un archivo o carpeta del proyecto a la papelera del sistema. Se borra la
+/// entrada en sí (si es un enlace simbólico, el enlace, no su destino), tras
+/// comprobar que su carpeta está dentro del proyecto. Devuelve la ruta relativa.
+pub fn trash_entry(project: &Path, rel: &str) -> Result<String> {
+    let rel = rel.trim_end_matches('/');
+    let relp = paths::validate_rel_path(rel)?;
+    let full = project.join(&relp);
+    let parent = full.parent().ok_or(paths::PathError::Outside)?;
+    let parent = paths::canonical(parent)?;
+    if !parent.starts_with(project) {
+        return Err(paths::PathError::Outside.into());
+    }
+    let entry = parent.join(relp.file_name().ok_or(paths::PathError::Outside)?);
+    if entry.symlink_metadata().is_err() {
+        return Err(paths::PathError::NotFound.into());
+    }
+    trash::delete(&entry).map_err(|e| {
+        anyhow::anyhow!("no se pudo mover a la papelera ({e}). ¿Está abierto en otro programa?")
+    })?;
+    Ok(rel.to_string())
+}
+
 /// Mueve un proyecto a la papelera del sistema (se puede recuperar desde ahí).
 pub fn trash(root: &Path, name: &str) -> Result<()> {
     let dir = paths::project_dir(root, name)?;

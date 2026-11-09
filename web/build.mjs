@@ -11,6 +11,9 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(`${dist}/assets`, { recursive: true });
 cpSync("src/index.html", `${dist}/index.html`);
 cpSync("src/styles.css", `${dist}/assets/styles.css`);
+// Inter (variable, solo latín: incluye tildes y ñ). En macOS se usa la fuente del sistema.
+mkdirSync(`${dist}/assets/fonts`, { recursive: true });
+cpSync("node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2", `${dist}/assets/fonts/inter-latin.woff2`);
 cpSync("node_modules/pdfjs-dist/build/pdf.worker.min.mjs", `${dist}/assets/pdf.worker.js`);
 // KaTeX: hoja de estilos y fuentes (solo woff2: todos los navegadores modernos).
 mkdirSync(`${dist}/assets/katex/fonts`, { recursive: true });

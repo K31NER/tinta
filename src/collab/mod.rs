@@ -98,6 +98,12 @@ impl Collab {
         hubs.remove(dir);
         true
     }
+    /// ¿Hay alguien editando ese archivo (o algo dentro de esa carpeta)?
+    pub fn in_use(&self, dir: &Path, rel: &str) -> bool {
+        let prefix = format!("{rel}/");
+        self.rooms.lock().unwrap().keys().any(|(d, r)| d == dir && (r == rel || r.starts_with(&prefix)))
+    }
+
     /// Salas abiertas (para el vigilante de disco).
     pub fn rooms(&self) -> Vec<Arc<Room>> {
         self.rooms.lock().unwrap().values().cloned().collect()

@@ -115,7 +115,8 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Acción | Cómo |
 |---|---|
 | Compilar ya | **Ctrl/Cmd+S** o el botón *Compilar* (también compila solo, poco después de dejar de escribir) |
-| Ir del código al PDF | **Alt+Enter**, o el botón de la diana encima del PDF |
+| Ir del código al PDF | **Alt+Enter** (una vez). Con el botón de la diana encima del PDF, Tinta *sigue el cursor*: la parte del PDF de la línea donde escribes queda marcada en azul |
+| Eliminar un archivo o carpeta | Botón de papelera al pasar el ratón, o clic derecho → *Eliminar*. Va a la Papelera del sistema (se puede recuperar). No se puede borrar lo que alguien está editando |
 | Ir del PDF al código | **doble clic** en el PDF |
 | Ir a un error | clic en el error, en el panel de debajo del PDF |
 | Nueva carpeta | botón de carpeta del panel *Archivos* (p. ej. `figuras`); queda como **destino** |
@@ -130,7 +131,7 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Descargar el PDF | botón ⬇ encima del PDF |
 | Cambiar tu nombre visible | clic en tu avatar (arriba a la derecha) |
 
-Borrar o renombrar archivos se hace en el explorador o Finder: Tinta detecta el cambio.
+Renombrar archivos se hace en el explorador o Finder: Tinta detecta el cambio.
 
 ### Herramientas (barra encima del código)
 
