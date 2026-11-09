@@ -5,7 +5,7 @@ import { fetchPdf } from "./api";
 import { projectEvents } from "./collab";
 import { h } from "./dom";
 import { icons } from "./icons";
-import { PdfView } from "./pdf";
+import { PdfView, pdfZoomControl } from "./pdf";
 
 export async function renderViewer(root: HTMLElement, project: string): Promise<void> {
   document.title = `${project} · PDF`;
@@ -26,8 +26,7 @@ export async function renderViewer(root: HTMLElement, project: string): Promise<
     counter,
     h("button", { class: "btn ghost", title: "Página siguiente (→, espacio)", onclick: () => go(1) }, icons.next()),
     h("span", { class: "spacer" }),
-    h("button", { class: "btn ghost", title: "Alejar", onclick: () => continuous.setZoom(-0.1) }, icons.zoomOut()),
-    h("button", { class: "btn ghost", title: "Acercar", onclick: () => continuous.setZoom(0.1) }, icons.zoomIn()),
+    pdfZoomControl(continuous),
     modeBtn,
     h("button", { class: "btn ghost", title: "Pantalla completa (F)", onclick: () => void toggleFullscreen() }, icons.fullscreen()),
     h("a", { class: "btn ghost", href: `/api/projects/${enc}/pdf?download=true`, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download()),

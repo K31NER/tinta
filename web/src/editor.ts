@@ -21,7 +21,7 @@ import { DATA_EXT } from "./tools/data";
 import { openDiagramTool } from "./tools/diagram";
 import { openFormulaTool } from "./tools/formula";
 import { icons } from "./icons";
-import { PdfView } from "./pdf";
+import { PdfView, pdfZoomControl } from "./pdf";
 import { latexAssist, ProjectSymbols } from "./assist";
 import { createAssistant, type AssistantDock } from "./assistant";
 import { micButton, unloadVoice } from "./voice";
@@ -178,7 +178,30 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     pages.textContent = parts.join(" · ");
     pages.title = "Palabras del PDF compilado (sin contar números sueltos)";
   };
-  pdf.onPages = (n) => { pageCount = n; renderPages(); scheduleFollow(true, 300); };
+  pdf.onPages = (n) => { pageCount = n; renderPages(); renderPill(); scheduleFollow(true, 300); };
+  const zoom = pdfZoomControl(pdf);
+  // Pastilla flotante para moverse por las páginas.
+  const pageIn = h("input", { class: "pdf-pill-in", inputmode: "numeric", "aria-label": "Página", value: "1" }) as HTMLInputElement;
+  const pageTotal = h("span", { class: "pdf-pill-total" });
+  const pill = h("div", { class: "pdf-pill", hidden: true },
+    h("button", { class: "icon-btn", title: "Página anterior", "aria-label": "Página anterior", onclick: () => pdf.goToPage(Math.max(1, pdf.currentPage - 1)) }, icons.prev()),
+    pageIn, pageTotal,
+    h("button", { class: "icon-btn", title: "Página siguiente", "aria-label": "Página siguiente", onclick: () => pdf.goToPage(Math.min(pageCount, pdf.currentPage + 1)) }, icons.next()));
+  const renderPill = () => {
+    pill.hidden = pageCount < 2;
+    pageTotal.textContent = `/ ${pageCount}`;
+    if (document.activeElement !== pageIn) pageIn.value = String(pdf.currentPage || 1);
+  };
+  pdf.onPage = () => renderPill();
+  pageIn.addEventListener("focus", () => pageIn.select());
+  pageIn.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const n = Math.round(Number(pageIn.value));
+      if (n >= 1 && n <= pageCount) pdf.goToPage(n);
+      pageIn.blur();
+    } else if (e.key === "Escape") { pageIn.blur(); }
+  });
+  pageIn.addEventListener("blur", renderPill);
   pdf.onWords = (w) => { wordCount = w; renderPages(); };
   const pdfUrl = `/api/projects/${encodeURIComponent(project)}/pdf`;
 
@@ -212,8 +235,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         h("div", { class: "preview-bar" },
           pages,
           h("span", { class: "spacer" }),
-          h("button", { class: "btn ghost", title: "Alejar", onclick: () => pdf.setZoom(-0.1) }, icons.zoomOut()),
-          h("button", { class: "btn ghost", title: "Acercar", onclick: () => pdf.setZoom(0.1) }, icons.zoomIn()),
+          zoom,
+          h("span", { class: "bar-sep" }),
           followBtn,
           h("button", {
             class: "btn ghost", title: "Abrir el PDF en otra ventana (lectura o presentación; se actualiza al compilar)",
@@ -221,7 +244,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           }, icons.external()),
           h("a", { class: "btn ghost", href: `${pdfUrl}?download=true`, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download()),
         ),
-        pdf.el, problems,
+        h("div", { class: "pdf-stage" }, pdf.el, pill), problems,
       ),
     ),
   ));

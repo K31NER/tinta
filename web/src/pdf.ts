@@ -1,14 +1,31 @@
 // Vista previa del PDF con PDF.js (sin CDN: el worker va incrustado).
 import * as pdfjs from "pdfjs-dist";
 import type { PdfRect } from "./api";
+import { h } from "./dom";
+import { icons } from "./icons";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.js";
+
+/** Cómo se ajusta el tamaño: al ancho, la página entera, o una escala (1 = tamaño real). */
+export type Fit = "width" | "page" | number;
+
+/** Margen alrededor de las páginas (igual que el padding de .pdf-scroll). */
+const PAD = 28;
+/** Puntos PDF → píxeles CSS a tamaño real. */
+const PT = 96 / 72;
 
 export class PdfView {
   readonly el: HTMLDivElement;
   private generation = 0;
   private data: ArrayBuffer | null = null;
-  private zoom = 1;
+  private fit: Fit = "width";
+  /** Escala real tras el último renderizado (para el % y para acercar/alejar). */
+  private scale = 1;
+  private page = 0;
+  /** Cambió el zoom: etiqueta para mostrar («Ajustar al ancho», «125 %»…). */
+  onZoom: (fit: Fit, label: string) => void = () => {};
+  /** Cambió la página visible (desde 1). */
+  onPage: (n: number) => void = () => {};
   /** Ancho de cada página en puntos PDF (para convertir píxeles ↔ bp). */
   private pageWidths: number[] = [];
   onPages: (n: number) => void = () => {};
@@ -27,6 +44,13 @@ export class PdfView {
       window.clearTimeout(t);
       t = window.setTimeout(() => void this.rerender(), 150);
     }).observe(this.el);
+    this.el.addEventListener("scroll", () => this.trackPage(), { passive: true });
+    // Ctrl + rueda (o pellizco en el touchpad): zoom.
+    this.el.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      this.setZoom(e.deltaY < 0 ? 0.1 : -0.1);
+    }, { passive: false });
     this.el.addEventListener("dblclick", (e) => {
       const page = (e.target as HTMLElement).closest<HTMLElement>(".pdf-page");
       if (!page) return;
@@ -49,9 +73,37 @@ export class PdfView {
     this.el.replaceChildren(p);
   }
 
+  /** Acerca o aleja desde la escala actual (sale del modo «ajustar»). */
   setZoom(delta: number): void {
-    this.zoom = Math.min(3, Math.max(0.5, Math.round((this.zoom + delta) * 10) / 10));
+    this.setFit(Math.min(4, Math.max(0.25, Math.round((this.scale + delta) * 10) / 10)));
+  }
+
+  setFit(fit: Fit): void {
+    this.fit = fit;
+    this.onZoom(fit, this.label());
     void this.rerender();
+  }
+
+  label(): string {
+    return this.fit === "width" ? "Ajustar al ancho" : this.fit === "page" ? "Página completa" : `${Math.round(this.scale * 100)} %`;
+  }
+
+  get currentPage(): number { return this.page; }
+
+  /** Lleva la vista al principio de la página `n` (desde 1). */
+  goToPage(n: number): void {
+    const page = this.el.querySelector<HTMLElement>(`.pdf-page[data-page="${n}"]`);
+    if (page) this.el.scrollTo({ top: page.offsetTop - PAD / 2, behavior: "smooth" });
+  }
+
+  /** Página visible: la última cuyo borde superior está por encima de un tercio de la vista. */
+  private trackPage(): void {
+    const pages = this.el.querySelectorAll<HTMLElement>(".pdf-page");
+    if (!pages.length) return;
+    const line = this.el.scrollTop + this.el.clientHeight / 3;
+    let n = 1;
+    for (const p of pages) { if (p.offsetTop <= line) n = Number(p.dataset.page); else break; }
+    if (n !== this.page) { this.page = n; this.onPage(n); }
   }
 
   async show(data: ArrayBuffer): Promise<void> {
@@ -99,7 +151,13 @@ export class PdfView {
     const task = pdfjs.getDocument({ data: new Uint8Array(this.data.slice(0)) });
     try {
       const doc = await task.promise;
-      const width = Math.max(200, this.el.clientWidth - 48) * this.zoom;
+      const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+      const availW = Math.max(160, this.el.clientWidth - 2 * PAD);
+      const availH = Math.max(160, this.el.clientHeight - 2 * PAD);
+      const width = this.fit === "width" ? availW
+        : this.fit === "page" ? Math.min(availW, availH * first.width / first.height)
+        : first.width * PT * this.fit;
+      this.scale = width / (first.width * PT);
       const dpr = window.devicePixelRatio || 1;
       const pages: HTMLElement[] = [];
       const widths: number[] = [];
@@ -122,10 +180,16 @@ export class PdfView {
         pages.push(wrap);
         widths.push(base.width);
       }
-      const top = this.el.scrollTop;
+      // Se conserva la posición relativa (al hacer zoom se queda en el mismo sitio del documento).
+      const ratio = this.el.scrollHeight > 0 ? this.el.scrollTop / this.el.scrollHeight : 0;
+      const left = this.el.scrollLeft;
       this.el.replaceChildren(...pages);
       this.pageWidths = widths;
-      this.el.scrollTop = top;
+      this.el.scrollTop = ratio * this.el.scrollHeight;
+      this.el.scrollLeft = left;
+      this.onZoom(this.fit, this.label());
+      this.page = 0;
+      this.trackPage();
       this.onPages(doc.numPages);
       if (this.countedFor !== this.data) {
         this.countedFor = this.data;
@@ -146,4 +210,30 @@ export class PdfView {
       await task.destroy();
     }
   }
+}
+
+/** − [Ajustar al ancho ▾] +  para la barra del visor. */
+export function pdfZoomControl(view: PdfView): HTMLElement {
+  const PRESETS: [string, string][] = [
+    ["width", "Ajustar al ancho"], ["page", "Página completa"],
+    ["0.5", "50 %"], ["0.75", "75 %"], ["1", "100 %"], ["1.25", "125 %"], ["1.5", "150 %"], ["2", "200 %"],
+  ];
+  // Opción extra para escalas que no están en la lista (p. ej. 130 % con Ctrl+rueda).
+  const custom = h("option", { value: "custom", hidden: true }, "");
+  const sel = h("select", { class: "zoom-select", title: "Zoom (Ctrl + rueda también sirve)", "aria-label": "Zoom" },
+    ...PRESETS.map(([v, t]) => h("option", { value: v }, t)), custom) as HTMLSelectElement;
+  sel.addEventListener("change", () => {
+    const v = sel.value;
+    if (v === "custom") return;
+    view.setFit(v === "width" || v === "page" ? v : Number(v));
+  });
+  view.onZoom = (fit, label) => {
+    const key = typeof fit === "number" ? String(fit) : fit;
+    if (PRESETS.some(([v]) => v === key)) sel.value = key;
+    else { custom.textContent = label; sel.value = "custom"; }
+  };
+  return h("div", { class: "zoom-ctl" },
+    h("button", { class: "icon-btn", title: "Alejar", "aria-label": "Alejar", onclick: () => view.setZoom(-0.1) }, icons.zoomOut()),
+    sel,
+    h("button", { class: "icon-btn", title: "Acercar", "aria-label": "Acercar", onclick: () => view.setZoom(0.1) }, icons.zoomIn()));
 }
