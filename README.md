@@ -149,6 +149,15 @@ Las tres insertan su resultado **en el cursor** del archivo `.tex` abierto y, si
 
 Las librerías de estas herramientas (KaTeX, Mermaid, lectores de Excel y Parquet) solo se descargan cuando abres la herramienta, así que no hacen más lento el editor.
 
+### Velocidad de compilación
+
+Para que recompilar sea rápido, Tinta usa dos atajos en su copia aislada (nunca toca tus archivos):
+
+- **Imágenes PNG.** Al generar el PDF, el compilador volvía a comprimir cada PNG en cada compilación (una foto de 2 MB costaba unos 2,5 s). Ahora Tinta convierte cada PNG a PDF una sola vez y solo lo repite si la imagen cambia. Se ve igual, pero el PDF final puede pesar un poco más (en una prueba, 2,4 MB en vez de 2,1 MB). Los PNG entrelazados o con transparencia de tipo `tRNS` no se convierten. Si el proyecto tiene uno de esos, o trae su propio `graphics.cfg`, todas las imágenes se usan tal cual.
+- **Pasadas de LaTeX.** Tinta reutiliza los `.aux`, `.toc`, etc. de la última compilación correcta, de modo que normalmente basta una pasada en vez de dos. Esos archivos pasan la misma comprobación de seguridad que tu código. Si con ellos la compilación falla, Tinta repite sin ellos, así que el resultado es el mismo que sin el atajo.
+
+En un documento de 4 páginas con una foto de 2,2 MB, recompilar bajó de unos 3,8 s a 0,9 s.
+
 
 ### Configuración
 
