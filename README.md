@@ -120,8 +120,8 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Ir a un error | clic en el error, en el panel de debajo del PDF |
 | Nuevo archivo o carpeta | botón ➕ del panel *Archivos* (p. ej. `capitulos/intro.tex`) |
 | Subir imágenes | botón ⬆ o arrastrarlas al panel *Archivos* (PNG, JPG, PDF, EPS) |
-| Citar o referenciar | escribe `ef{` o `	te{` y elige de la lista (etiquetas `label` del proyecto y entradas de los `.bib`) |
-| Moverse por el documento | panel *Esquema*: secciones en orden de lectura (sigue `input`/`include`); clic para saltar |
+| Citar o referenciar | escribe `\ref{` o `\cite{` y elige de la lista (etiquetas `\label` del proyecto y entradas de los `.bib`) |
+| Moverse por el documento | panel *Esquema*: secciones en orden de lectura (sigue `\input`/`\include`); clic para saltar |
 | Contar palabras | encima del PDF, junto al número de páginas (cuenta el texto del PDF compilado) |
 | Descargar el PDF | botón ⬇ encima del PDF |
 | Cambiar tu nombre visible | clic en tu avatar (arriba a la derecha) |
