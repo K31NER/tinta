@@ -1,5 +1,7 @@
 // Piezas compartidas por las herramientas (fórmulas, gráficas, diagramas).
+import { aiAsk, type ChatMsg } from "../api";
 import { h } from "../dom";
+import { icons } from "../icons";
 
 /** Lo que una herramienta puede hacer con el editor y el proyecto. */
 export interface ToolContext {
@@ -16,6 +18,8 @@ export interface ToolContext {
   ensurePreamble(lines: { test: RegExp; line: string }[]): Promise<string[]>;
   status(msg: string, kind?: "ok" | "err" | "busy"): void;
   refreshFiles(): Promise<void>;
+  /** Hay asistente de IA (solo el usuario local). */
+  ai?: boolean;
 }
 
 /** Diálogo grande para una herramienta. Escape o la × lo cierran. */
@@ -82,4 +86,56 @@ export function loadCss(href: string): void {
   if (loadedCss.has(href)) return;
   loadedCss.add(href);
   document.head.append(h("link", { rel: "stylesheet", href }));
+}
+
+/**
+ * Fila «Pídelo con IA» para una herramienta: el usuario describe lo que quiere y
+ * el asistente escribe el código (fórmula, diagrama…). Si `validate` encuentra un
+ * error en lo generado, se le pide al modelo que lo corrija una vez.
+ */
+export function aiRow(opts: {
+  placeholder: string;
+  system: string;
+  current: () => string;
+  apply: (code: string) => void;
+  validate?: (code: string) => Promise<string | null>;
+}): HTMLElement {
+  const input = h("input", { class: "field", placeholder: opts.placeholder, "aria-label": "Describe lo que quieres" }) as HTMLInputElement;
+  const btn = h("button", { class: "btn small", type: "button" }, icons.sparkle(), "Generar") as HTMLButtonElement;
+  const msg = h("span", { class: "muted small ai-row-msg" });
+  const clean = (t: string) => {
+    const fence = t.match(/```[a-zA-Z]*\n?([\s\S]*?)```/);
+    return (fence ? fence[1] : t).trim();
+  };
+  const run = async () => {
+    const want = input.value.trim();
+    if (!want || btn.disabled) return;
+    btn.disabled = true;
+    msg.textContent = "Pensando…";
+    const cur = opts.current().trim();
+    const messages: ChatMsg[] = [
+      { role: "system", content: opts.system },
+      { role: "user", content: cur ? `Código actual:\n${cur}\n\nPetición: ${want}` : want },
+    ];
+    try {
+      let { text, model } = await aiAsk(messages);
+      let code = clean(text);
+      const problem = opts.validate ? await opts.validate(code) : null;
+      if (problem) {
+        msg.textContent = "Corrigiendo un error…";
+        messages.push({ role: "assistant", content: text }, { role: "user", content: `Ese código da este error:\n${problem}\nDevuelve el código completo corregido, solo el código.` });
+        ({ text, model } = await aiAsk(messages));
+        code = clean(text);
+      }
+      opts.apply(code);
+      msg.textContent = model ? `Generado con ${model}` : "Listo";
+    } catch (e) {
+      msg.textContent = (e as Error).message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  btn.addEventListener("click", () => void run());
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void run(); } });
+  return h("div", { class: "ai-row" }, icons.sparkle(), input, btn, msg);
 }

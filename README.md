@@ -150,6 +150,26 @@ Las tres insertan su resultado **en el cursor** del archivo `.tex` abierto y, si
 
 Las librerías de estas herramientas (KaTeX, Mermaid, lectores de Excel y Parquet) solo se descargan cuando abres la herramienta, así que no hacen más lento el editor.
 
+Fórmula y Diagrama tienen arriba una fila **Generar**: describes lo que quieres con palabras (p. ej. «fórmula general de la cuadrática» o «proceso de compra con decisión si hay stock») y el asistente escribe el código. Antes de mostrarlo se comprueba con KaTeX o con Mermaid; si tiene un error, se le pide al modelo que lo corrija una vez.
+
+### Asistente de IA
+
+Barra de chat bajo el código (solo en tu equipo; los invitados no la ven). Funciona como un colaborador más: lee el archivo abierto, la lista de archivos del proyecto y los errores de la última compilación, y edita el documento directamente.
+
+- Pídele cosas como «cambia el título», «añade un resumen al inicio», «haz una tabla con estos datos» o «pon aquí la foto `tienda.png` que está en *figuras*». Lo nuevo se inserta donde está el cursor.
+- **Selección.** Si seleccionas un trozo antes de escribir, aparece arriba como «Selección» y el asistente modifica solo eso. La ✕ la descarta.
+- Cada respuesta muestra cuántos cambios aplicó y en qué archivo, con **Deshacer** (y luego Rehacer). Solo deshace lo que hizo el asistente; lo que escribiste tú se queda. Si usa `\includegraphics`, `booktabs`, `amsmath`… y falta el paquete, añade el `\usepackage` al preámbulo y lo dice.
+- **Autoreparar.** Cuando la compilación tiene errores o advertencias, el panel de problemas muestra el botón *Autoreparar*. El asistente abre el archivo donde está el problema, lo corrige con cambios mínimos y Tinta recompila sola. Las advertencias que no conviene forzar (una caja un poco ancha, por ejemplo) solo las comenta.
+- **Ctrl+I** lleva al chat. **Enter** envía, **Mayús+Enter** hace salto de línea, **Esc** detiene la respuesta. La conversación de cada proyecto se guarda en este navegador; **+** empieza una nueva.
+
+Usa modelos **gratuitos de [OpenRouter](https://openrouter.ai)**. En la portada, **Configuración** (engranaje):
+
+1. Tu nombre (el que ven los invitados).
+2. Tu API key de OpenRouter. Se guarda solo en tu equipo, en `ajustes.json` junto a `config.toml`, y nunca vuelve al navegador (solo se muestran sus últimos 4 caracteres).
+3. Los modelos que quieres usar, en orden. La lista solo muestra los gratuitos (precio 0). Si uno está saturado o llegó a su límite, Tinta pasa al siguiente y te lo indica; al final siempre prueba `openrouter/free`. *Probar* manda una pregunta corta para comprobar que la key y los modelos funcionan.
+
+Los modelos gratuitos tienen límites de uso por día y a veces fallan o responden despacio. El texto del documento se envía a OpenRouter y al proveedor del modelo: no lo uses con documentos confidenciales.
+
 ### Velocidad de compilación
 
 Para que recompilar sea rápido, Tinta usa dos atajos en su copia aislada (nunca toca tus archivos):

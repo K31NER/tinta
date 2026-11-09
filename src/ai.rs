@@ -155,8 +155,11 @@ fn save_private(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Ubicación por defecto: junto a `config.toml`.
+/// Ubicación por defecto: junto a `config.toml` (o la de `TINTA_SETTINGS`, para pruebas).
 pub fn default_settings_path(root: &Path) -> PathBuf {
+    if let Some(p) = std::env::var_os("TINTA_SETTINGS").filter(|v| !v.is_empty()) {
+        return PathBuf::from(p);
+    }
     crate::config::config_file_path()
         .and_then(|p| p.parent().map(|d| d.join("ajustes.json")))
         .unwrap_or_else(|| root.join(".tinta-ajustes.json"))

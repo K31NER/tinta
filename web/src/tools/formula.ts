@@ -1,6 +1,18 @@
 // Editor de fórmulas: paleta de plantillas y símbolos + vista previa en vivo (KaTeX).
 import { h } from "../dom";
-import { debounce, loadCss, toolModal, type ToolContext } from "./common";
+import { aiRow, debounce, loadCss, toolModal, type ToolContext } from "./common";
+
+const FORMULA_AI = String.raw`Convierte la descripción del usuario en una fórmula LaTeX (con amsmath).
+Responde SOLO con el código de la fórmula: sin $, sin \[ \], sin \begin{equation}, sin explicación ni bloques de código.
+Si hay un código actual y piden cambiarlo, devuelve la fórmula completa ya modificada.
+Ejemplos: "integral de 0 a infinito de e a la menos x cuadrado" → \int_0^\infty e^{-x^2}\,dx ; "matriz identidad 2x2" → \begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}`;
+
+/** Quita los delimitadores que a veces añaden los modelos ($…$, \[…\], equation). */
+const unwrapMath = (s: string) => s.trim()
+  .replace(/^\$+|\$+$/g, "")
+  .replace(/^\\\[|\\\]$/g, "")
+  .replace(/^\\begin\{(equation|align)\*?\}|\\end\{(equation|align)\*?\}$/g, "")
+  .trim();
 
 // «‸» marca dónde queda el cursor tras insertar; «□» es un hueco a rellenar.
 type Item = [label: string, tex: string, title?: string];
@@ -161,6 +173,16 @@ export async function openFormulaTool(ctx: ToolContext): Promise<void> {
   src.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void insert(); } });
 
   body.append(
+    ...(ctx.ai ? [aiRow({
+      placeholder: "Descríbela con palabras, p. ej. «fórmula general de la ecuación cuadrática»",
+      system: FORMULA_AI,
+      current: () => src.value,
+      apply: (code) => { src.value = unwrapMath(code); src.dispatchEvent(new Event("input")); src.focus(); },
+      validate: async (code) => {
+        const katex = await katexP;
+        try { katex.renderToString(unwrapMath(code), { displayMode: true, throwOnError: true }); return null; } catch (e) { return (e as Error).message; }
+      },
+    })] : []),
     tabs, palette,
     h("div", { class: "formula-edit" }, src, h("div", { class: "formula-out" }, preview, err)),
   );

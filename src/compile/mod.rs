@@ -256,6 +256,21 @@ impl Compiler {
                 }
             }
         }
+        // TeX nombra los archivos como se escribieron en \input{cap1}: sin «.tex».
+        // Se completa la ruta si así existe en el proyecto (para saltar al error y autoreparar).
+        if let Ok(files) = projects::list_files(project) {
+            let names: std::collections::HashSet<String> = files.into_iter().map(|f| f.path).collect();
+            for d in &mut diagnostics {
+                if let Some(f) = d.file.as_mut() {
+                    let clean = f.trim_start_matches("./").to_string();
+                    if names.contains(&clean) {
+                        *f = clean;
+                    } else if names.contains(&format!("{clean}.tex")) {
+                        *f = format!("{clean}.tex");
+                    }
+                }
+            }
+        }
         if log.len() > 64 * 1024 {
             let cut = log.len() - 64 * 1024;
             let cut = (cut..log.len()).find(|&i| log.is_char_boundary(i)).unwrap_or(cut);

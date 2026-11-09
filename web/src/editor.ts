@@ -23,6 +23,7 @@ import { openFormulaTool } from "./tools/formula";
 import { icons } from "./icons";
 import { PdfView } from "./pdf";
 import { latexAssist, ProjectSymbols } from "./assist";
+import { createAssistant, type AssistantDock } from "./assistant";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|txt|md|bbx|cbx|def|cfg)$/i;
 const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
@@ -163,6 +164,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     toolBtn("Diagrama", "Dibujar un diagrama de flujo, secuencia, estados… (sintaxis Mermaid)", "◇", () => void openDiagramTool(toolCtx)),
   );
   const editorPane = h("div", { class: "pane-editor" }, toolbar, editorHost);
+  // El asistente (solo el usuario local: usa su API key). Se crea más abajo, cuando existe el editor.
+  let assistantDock: AssistantDock | null = null;
   const problems = h("div", { class: "problems" });
   const pages = h("span", {}, "");
   const pdf = new PdfView();
@@ -285,10 +288,14 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         EditorView.editable.of(canEdit),
         yCollab(s.text, s.provider.awareness, { undoManager }),
         latexAssist(sym),
-        EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) { markOutline(); scheduleFollow(); } }),
+        EditorView.updateListener.of((u) => {
+          if (u.selectionSet || u.docChanged) { markOutline(); scheduleFollow(); }
+          if (u.selectionSet) assistantDock?.refreshSelection?.();
+        }),
         keymap.of([
           { key: "Mod-s", preventDefault: true, run: () => { void compileNow(); return true; } },
           { key: "Alt-Enter", preventDefault: true, run: () => { void syncToPdf(); return true; } },
+          { key: "Mod-i", preventDefault: true, run: () => { assistantDock?.querySelector<HTMLTextAreaElement>(".ai-input")?.focus(); return true; } },
         ]),
       ],
     }));
@@ -353,10 +360,15 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       return;
     }
     const diags = hideWarnings ? all.filter((d) => d.severity === "error") : all;
+    const fixBtn = assistantDock && diags.length ? h("button", {
+      class: "btn small fix-btn",
+      title: "El asistente corrige los errores y advertencias en el código; luego se recompila solo",
+      onclick: () => void autoRepair(diags, res.log),
+    }, icons.sparkle(), errors ? "Autoreparar" : "Reparar advertencias") : null;
     const parts: Node[] = [
       h("div", { class: "problems-head" },
         h("h3", {}, res.ok ? `${warnings} advertencia(s)` : `${errors} error(es) · ${warnings} advertencia(s)${hideWarnings && warnings ? " (ocultas)" : ""}`),
-        toggle),
+        h("span", { class: "spacer" }), fixBtn, toggle),
       h("ul", {}, ...diags.map((d) => h("li", { onclick: () => void jumpTo(d) },
         h("span", { class: `sev-${d.severity}` }, d.severity === "error" ? "Error" : "Aviso"),
         d.file ? h("span", { class: "loc" }, `${d.file}${d.line ? `:${d.line}` : ""}`) : null,
@@ -365,6 +377,25 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     ];
     if (res.log) parts.push(h("details", {}, h("summary", {}, "Salida completa de Tectonic"), h("pre", {}, res.log)));
     problems.replaceChildren(...parts);
+  };
+
+  /** «Autoreparar»: abre el archivo con el primer problema y le pide al asistente que lo corrija. */
+  const autoRepair = async (diags: CompileResult["diagnostics"], log: string) => {
+    if (!assistantDock?.ask) return;
+    // Primero los errores; el archivo a reparar es el del primero que tenga archivo de texto.
+    const sorted = [...diags].sort((a, b) => (a.severity === "error" ? 0 : 1) - (b.severity === "error" ? 0 : 1));
+    const target = sorted.find((d) => d.file && TEXT_EXT.test(d.file))?.file ?? (TEXT_EXT.test(currentPath) ? currentPath : mainPath);
+    if (target && target !== currentPath) await openFile(target);
+    const mine = sorted.filter((d) => !d.file || d.file === target).slice(0, 15);
+    const lines = mine.map((d) => `- ${d.severity === "error" ? "Error" : "Advertencia"}${d.line ? ` (línea ${d.line})` : ""}: ${d.message}`).join("\n");
+    const others = sorted.length - mine.length;
+    // Sin línea concreta, la salida del compilador ayuda a encontrar la causa.
+    const tail = mine.some((d) => !d.line) && log ? `\n\nFinal de la salida del compilador:\n${log.slice(-1500)}` : "";
+    await assistantDock.ask(
+      `Arregla estos problemas de la última compilación en ${target ?? "el documento"} con cambios mínimos, sin cambiar el contenido ni el estilo del texto. ` +
+      `Si una advertencia no se puede o no conviene corregir (p. ej. una caja un poco ancha), dilo en vez de forzarla.\n${lines}` +
+      (others > 0 ? `\n(Hay ${others} problema(s) más en otros archivos; ignóralos por ahora.)` : "") + tail,
+    );
   };
 
   const jumpTo = async (d: { file: string | null; line: number | null }) => {
@@ -502,6 +533,22 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   let knownFiles = new Set<string>();
 
   let mainPath: string | null = null;
+  let projectFiles: string[] = [];
+  if (role === "local") {
+    assistantDock = createAssistant({
+      project,
+      text: () => (session && TEXT_EXT.test(currentPath) ? { path: currentPath, ytext: session.text } : null),
+      selection: () => { const r = view.state.selection.main; return { from: r.from, to: r.to, head: r.head }; },
+      files: () => projectFiles,
+      main: () => mainPath,
+      problems: () => lastResult?.diagnostics ?? [],
+      reveal: (from, to) => {
+        const len = view.state.doc.length;
+        view.dispatch({ selection: { anchor: Math.min(from, len), head: Math.min(to, len) }, scrollIntoView: true });
+      },
+    });
+    editorPane.append(assistantDock);
+  }
 
   // ── Herramientas (fórmulas, gráficas, diagramas) ──
   const toolCtx: ToolContext = {
@@ -521,6 +568,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       view.dispatch({ changes: { from: r.from, to: r.to, insert: prefix + text }, selection: { anchor: r.from + prefix.length + text.length }, scrollIntoView: true, userEvent: "input" });
       view.focus();
     },
+    ai: role === "local",
     files: async () => (await listFiles(project)).files.map((f) => f.path),
     ensurePreamble: async (lines) => {
       const main = mainPath;
@@ -618,6 +666,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   const renderFiles = (files: FileEntry[], main: string | null, dirs: string[] = []) => {
     mainPath = main;
+    projectFiles = files.map((f) => f.path);
     const shown = files.filter((f) => TEXT_EXT.test(f.path) || IMG_EXT.test(f.path) || MMD_EXT.test(f.path) || DATA_EXT.test(f.path)).map((f) => f.path);
     knownFiles = new Set(shown);
     const tree: Dir = { dirs: new Map(), files: [] };

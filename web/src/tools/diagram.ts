@@ -3,7 +3,12 @@
 import { fileUrl, putFile } from "../api";
 import { h } from "../dom";
 import { askConfirm } from "../ui";
-import { debounce, figureBlock, freePath, latexEscape, slug, toolModal, type ToolContext } from "./common";
+import { aiRow, debounce, figureBlock, freePath, latexEscape, slug, toolModal, type ToolContext } from "./common";
+
+const DIAGRAM_AI = `Escribe un diagrama en sintaxis Mermaid a partir de la descripción del usuario.
+Responde SOLO con el código Mermaid, sin bloques de código ni explicación. Elige el tipo adecuado: flowchart TD o LR, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap o timeline.
+Escribe los textos en el idioma del usuario y pon entre comillas las etiquetas con tildes, paréntesis u otros signos, por ejemplo A["Decisión (sí/no)"].
+Si hay un código actual y piden cambios, devuelve el diagrama completo ya modificado.`;
 
 const TEMPLATES: [string, string][] = [
   ["Flujo", `flowchart TD
@@ -222,6 +227,15 @@ export async function openDiagramTool(ctx: ToolContext, path?: string): Promise<
   });
 
   body.append(
+    ...(ctx.ai ? [aiRow({
+      placeholder: "Descríbelo, p. ej. «proceso de compra: carrito, pago y envío, con decisión si hay stock»",
+      system: DIAGRAM_AI,
+      current: () => src.value,
+      apply: (code) => { src.value = code; src.dispatchEvent(new Event("input")); },
+      validate: async (code) => {
+        try { await (await loadMermaid()).parse(code); return null; } catch (e) { return (e as Error).message; }
+      },
+    })] : []),
     ...(editing ? [] : [tpl]),
     h("div", { class: "diagram-layout" },
       h("div", { class: "diagram-left" }, src,
