@@ -125,7 +125,7 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Citar o referenciar | escribe `\ref{` o `\cite{` y elige de la lista (etiquetas `\label` del proyecto y entradas de los `.bib`) |
 | Moverse por el documento | panel *Esquema*: secciones en orden de lectura (sigue `\input`/`\include`); clic para saltar |
 | Contar palabras | encima del PDF, junto al número de páginas (cuenta el texto del PDF compilado) |
-| Ver el PDF en otra ventana | botón ↗ encima del PDF: lectura continua o **presentación** (una página a pantalla completa; ← → o clic para pasar, **P** cambia de modo, **F** pantalla completa). Se actualiza sola al compilar |
+| Ver el PDF en otra ventana | botón ↗ encima del PDF: lectura continua o **presentación** (una página a pantalla completa; ← → o clic para pasar, **P** cambia de modo, **F** pantalla completa). Se actualiza sola al compilar. Mientras está abierta, el editor oculta su vista previa y el código ocupa ese espacio (botón *PDF en otra ventana* arriba para verla igualmente); al cerrarla, vuelve |
 | Ocultar advertencias | *Ocultar advertencias* en el panel de debajo del PDF (los errores se siguen viendo; se recuerda) |
 | Descargar el PDF | botón ⬇ encima del PDF |
 | Cambiar tu nombre visible | clic en tu avatar (arriba a la derecha) |

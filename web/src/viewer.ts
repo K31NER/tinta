@@ -135,6 +135,16 @@ export async function renderViewer(root: HTMLElement, project: string): Promise<
     updateCounter();
   };
 
+  // Avisar al editor de que el PDF está aquí (para que oculte su vista previa).
+  try {
+    const chan = new BroadcastChannel(`tinta-vista:${project}`);
+    const hello = () => chan.postMessage({ type: "viewer-open" });
+    chan.onmessage = (e: MessageEvent) => { if (e.data?.type === "ping") hello(); };
+    hello();
+    window.setInterval(hello, 2000);
+    window.addEventListener("pagehide", () => chan.postMessage({ type: "viewer-closed" }));
+  } catch { /* sin BroadcastChannel */ }
+
   projectEvents(project, (ev) => {
     if (ev.type === "compiled" && ev.result?.ok) void load();
   }, () => {});

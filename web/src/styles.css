@@ -383,3 +383,11 @@ body.presenting .viewer { background: #111; }
 .diagram-err { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--error) 10%, #fff); color: var(--error); font-size: 12px; white-space: pre-wrap; }
 .chart-controls .lbl select, .chart-controls .lbl input { width: 100%; }
 .tool-modal textarea.diagram-src, .tool-modal textarea.formula-src { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+
+/* PDF en ventana aparte: el código ocupa el sitio de la vista previa */
+.panes.no-preview { grid-template-columns: 220px minmax(0, 1fr); }
+.panes.no-preview .pane-preview { display: none; }
+.panes.no-preview .pane-editor { border-right: 0; }
+@media (max-width: 900px) { .panes.no-preview { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; } }
+.preview-back { gap: 5px; }
+.preview-back svg { width: 14px; height: 14px; }

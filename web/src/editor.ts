@@ -52,6 +52,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   // ── Estructura ──
   const statusPill = h("span", { class: "status-pill" });
+  // Visible solo mientras el PDF está en su ventana aparte (y la vista previa oculta aquí).
+  const previewBackBtn = h("button", { class: "btn ghost small preview-back", hidden: true, title: "El PDF está abierto en otra ventana; clic para verlo también aquí" });
   const connDot = h("span", { class: "conn", title: "Desconectado" });
   const presence = h("div", { class: "presence" });
   const compileBtn = h("button", { class: "btn primary", title: "Compilar (Ctrl+S)" }, icons.play(), "Compilar");
@@ -122,7 +124,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
             h("span", { class: "project-name" }, project),
             h("span", { class: "guest-badge" }, "Invitado")),
       h("span", { class: "spacer" }),
-      presence, connDot, statusPill,
+      presence, connDot, statusPill, previewBackBtn,
       role === "local" ? h("button", { class: "btn", onclick: () => openInviteDialog(project) }, icons.share(), "Invitar") : null,
       compileBtn,
     ),
@@ -334,6 +336,41 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   };
 
   compileBtn.addEventListener("click", () => void compileNow());
+
+  // ── PDF en ventana aparte: mientras esté abierta, la vista previa de aquí se
+  //    oculta y el código ocupa ese espacio. El visor avisa por BroadcastChannel
+  //    al abrirse, cada 2 s («latido») y al cerrarse; si deja de latir (p. ej. se
+  //    cerró de golpe), la vista previa vuelve sola.
+  {
+    const panes = root.querySelector<HTMLElement>(".panes")!;
+    let lastBeat = 0;
+    let showAnyway = false;
+    const apply = () => {
+      const external = Date.now() - lastBeat < 5000;
+      if (!external) showAnyway = false;
+      const hide = external && !showAnyway;
+      if (panes.classList.contains("no-preview") !== hide) {
+        panes.classList.toggle("no-preview", hide);
+        view.requestMeasure();
+      }
+      previewBackBtn.hidden = !external;
+      previewBackBtn.replaceChildren(icons.external(), showAnyway ? "Ocultar vista previa" : "PDF en otra ventana");
+      previewBackBtn.title = showAnyway
+        ? "Ocultar la vista previa de aquí (el PDF sigue en su ventana)"
+        : "El PDF está abierto en otra ventana; clic para verlo también aquí";
+    };
+    previewBackBtn.addEventListener("click", () => { showAnyway = !showAnyway; apply(); });
+    try {
+      const chan = new BroadcastChannel(`tinta-vista:${project}`);
+      chan.onmessage = (e: MessageEvent) => {
+        if (e.data?.type === "viewer-open") lastBeat = Date.now();
+        else if (e.data?.type === "viewer-closed") lastBeat = 0;
+        apply();
+      };
+      chan.postMessage({ type: "ping" }); // por si el visor ya estaba abierto
+      window.setInterval(apply, 1500);
+    } catch { /* sin BroadcastChannel: la vista previa se queda siempre */ }
+  }
 
   const stopEvents = projectEvents(project, (ev) => {
     if (ev.type === "compiling") setStatus("Compilando…", "busy");
