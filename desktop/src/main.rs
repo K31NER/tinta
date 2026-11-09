@@ -54,6 +54,67 @@ async fn start_server() -> anyhow::Result<Running> {
 }
 
 /// Destino de una descarga (el PDF): carpeta Descargas, sin pisar archivos.
+/// Abre una ventana de Tinta (la principal o, p. ej., el visor del PDF aparte).
+/// Todas tienen las mismas reglas: solo nuestras páginas dentro; enlaces externos
+/// al navegador; descargas a la carpeta Descargas.
+fn open_window(app: &tauri::AppHandle, label: &str, url: Url, origin: String, size: (f64, f64)) -> tauri::Result<()> {
+    let nav_origin = origin.clone();
+    let handle = app.clone();
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title("Tinta")
+        .inner_size(size.0, size.1)
+        .min_inner_size(480.0, 360.0)
+        .center()
+        .on_navigation(move |u| {
+            if u.origin().ascii_serialization() == nav_origin {
+                return true;
+            }
+            if matches!(u.scheme(), "http" | "https" | "mailto") {
+                let _ = open::that(u.as_str());
+            }
+            false
+        })
+        // window.open: nuestras páginas (el visor del PDF) en una ventana propia de
+        // Tinta; cualquier otra cosa, en el navegador del sistema.
+        .on_new_window(move |u, _features| {
+            if u.origin().ascii_serialization() == origin {
+                let label = format!("vista-{:016x}", {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    u.path().hash(&mut h);
+                    h.finish()
+                });
+                if let Some(w) = handle.get_webview_window(&label) {
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                } else {
+                    let (handle, origin) = (handle.clone(), origin.clone());
+                    // Fuera del callback del WebView: crear ventanas dentro puede bloquearse.
+                    tauri::async_runtime::spawn(async move {
+                        let _ = open_window(&handle, &label, u, origin, (1100.0, 850.0));
+                    });
+                }
+            } else if matches!(u.scheme(), "http" | "https" | "mailto") {
+                let _ = open::that(u.as_str());
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_download(|_, event| {
+            match event {
+                DownloadEvent::Requested { url, destination } => {
+                    *destination = download_path(&url, destination);
+                }
+                DownloadEvent::Finished { path: Some(path), success: true, .. } => {
+                    let _ = open::that(path);
+                }
+                _ => {}
+            }
+            true
+        })
+        .build()?;
+    Ok(())
+}
+
 fn download_path(url: &Url, proposed: &std::path::Path) -> PathBuf {
     let dir = directories::UserDirs::new()
         .and_then(|d| d.download_dir().map(|p| p.to_path_buf()))
@@ -153,45 +214,24 @@ fn main() {
                 }
             };
             let url: Url = srv.url.parse()?;
-            let origin = url.origin();
+            let origin = url.origin().ascii_serialization();
             app.manage::<Server>(Mutex::new(Some(srv)));
 
             // Antes de abrir la ventana, para que la página ya lo vea.
             tinta::app::register_desktop(uninstaller(app.handle().clone()));
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("Tinta")
-                .inner_size(1360.0, 860.0)
-                .min_inner_size(820.0, 560.0)
-                .center()
-                // Solo nuestras páginas dentro de la ventana; lo demás, al navegador.
-                .on_navigation(move |u| {
-                    if u.origin() == origin {
-                        return true;
-                    }
-                    if matches!(u.scheme(), "http" | "https" | "mailto") {
-                        let _ = open::that(u.as_str());
-                    }
-                    false
-                })
-                .on_download(|_, event| {
-                    match event {
-                        DownloadEvent::Requested { url, destination } => {
-                            *destination = download_path(&url, destination);
-                        }
-                        DownloadEvent::Finished { path: Some(path), success: true, .. } => {
-                            let _ = open::that(path);
-                        }
-                        _ => {}
-                    }
-                    true
-                })
-                .build()?;
+            open_window(app.handle(), "main", url, origin, (1360.0, 860.0))?;
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("no se pudo iniciar la ventana de Tinta");
 
     app.run(|app, event| {
+        // Cerrar la ventana principal cierra también los visores del PDF y la app.
+        if let RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {
+            if label == "main" {
+                app.exit(0);
+            }
+        }
         if let RunEvent::Exit = event {
             // Apagado ordenado: guardar, cerrar túnel y conexiones.
             let srv = app.try_state::<Server>().and_then(|s| s.lock().ok()?.take());
