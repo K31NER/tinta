@@ -56,6 +56,8 @@ pub struct AppState {
     pub invites: Invites,
     /// Ajustes del usuario (nombre, API key y modelos del asistente).
     pub settings: crate::ai::Store,
+    /// Dictado por voz (Whistle), cargado solo mientras se usa.
+    pub voice: crate::voice::Voice,
     tunnel: tokio::sync::Mutex<Option<Tunnel>>,
     /// Dominio público del túnel (`xxx.trycloudflare.com`), si está abierto.
     public_host: RwLock<Option<String>>,
@@ -79,6 +81,7 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
         cfg,
         invites: Invites::default(),
         settings: crate::ai::Store::new(settings_path),
+        voice: Default::default(),
         tunnel: tokio::sync::Mutex::new(None),
         public_host: RwLock::new(None),
         remote_port: AtomicU16::new(0),

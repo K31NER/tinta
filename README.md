@@ -170,6 +170,20 @@ Usa modelos **gratuitos de [OpenRouter](https://openrouter.ai)**. En la portada,
 
 Los modelos gratuitos tienen límites de uso por día y a veces fallan o responden despacio. El texto del documento se envía a OpenRouter y al proveedor del modelo: no lo uses con documentos confidenciales.
 
+#### Dictado por voz
+
+El botón 🎤 de la barra del asistente dicta en español con [Whistle](https://cactuscompute.com/blog/whistle), un modelo de voz a texto de 17 MB que corre en tu equipo (el audio no sale de él). Clic para empezar a hablar y clic otra vez para terminar (máximo 2 minutos). El texto aparece en la caja del chat para que lo revises antes de enviarlo.
+
+El modelo **solo se carga la primera vez que pulsas el micrófono** (tarda menos de 1 s) y **se descarga al salir del proyecto**. Si dejas el proyecto abierto sin dictar, también se descarga a los 10 minutos. Cargado ocupa unos 60 MB.
+
+Necesita Python y el paquete de Whistle:
+
+```
+py -m pip install cactus-needle
+```
+
+Si falta alguno de los dos, al pulsar el micrófono Tinta te dice cuál y cómo instalarlo. Tinta lo ejecuta con la telemetría de Whistle desactivada. Para usar otro Python, define la variable `TINTA_PYTHON` (p. ej. `C:\Python312\python.exe`).
+
 ### Velocidad de compilación
 
 Para que recompilar sea rápido, Tinta usa dos atajos en su copia aislada (nunca toca tus archivos):

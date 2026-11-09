@@ -24,6 +24,7 @@ import { icons } from "./icons";
 import { PdfView } from "./pdf";
 import { latexAssist, ProjectSymbols } from "./assist";
 import { createAssistant, type AssistantDock } from "./assistant";
+import { micButton, unloadVoice } from "./voice";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|txt|md|bbx|cbx|def|cfg)$/i;
 const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
@@ -546,8 +547,11 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         const len = view.state.doc.length;
         view.dispatch({ selection: { anchor: Math.min(from, len), head: Math.min(to, len) }, scrollIntoView: true });
       },
+      voice: (insert) => ("mediaDevices" in navigator && typeof MediaRecorder !== "undefined" ? micButton(insert, (msg) => setStatus(msg, "err")) : null),
     });
     editorPane.append(assistantDock);
+    // Al salir del proyecto se libera la memoria del modelo de voz.
+    window.addEventListener("pagehide", unloadVoice);
   }
 
   // ── Herramientas (fórmulas, gráficas, diagramas) ──

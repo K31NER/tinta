@@ -13,6 +13,7 @@ pub mod server;
 pub mod symbols;
 pub mod synctex;
 pub mod tunnel;
+pub mod voice;
 
 /// `CREATE_NO_WINDOW`: lanzar procesos de consola sin abrir una ventana.
 #[cfg(windows)]

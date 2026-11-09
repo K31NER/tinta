@@ -64,6 +64,9 @@ pub fn local_routes() -> Router<Shared> {
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/ai/models", get(ai_models))
         .route("/api/ai/chat", post(ai_chat))
+        .route("/api/voice", get(voice_status))
+        .route("/api/voice/transcribe", post(voice_transcribe))
+        .route("/api/voice/unload", post(voice_unload))
         .route("/api/tunnel", get(tunnel_status))
         .route("/api/tunnel/start", post(tunnel_start))
         .route("/api/tunnel/stop", post(tunnel_stop))
@@ -615,4 +618,27 @@ async fn project_symbols(State(st): State<Shared>, Path(name): Path<String>) -> 
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(s))
+}
+
+/// ¿Está cargado el modelo de voz? (y su PID, para comprobar que se descarga).
+async fn voice_status(State(st): State<Shared>) -> Json<serde_json::Value> {
+    let pid = st.voice.pid();
+    Json(json!({ "loaded": pid.is_some(), "pid": pid }))
+}
+
+/// Dictado: audio float32 LE, 16 kHz, mono → texto. Carga Whistle la primera vez.
+async fn voice_transcribe(State(st): State<Shared>, body: axum::body::Bytes) -> ApiResult<Json<serde_json::Value>> {
+    let voice = st.voice.clone();
+    let text = tokio::task::spawn_blocking(move || voice.transcribe(&body))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
+    Ok(Json(json!({ "text": text })))
+}
+
+/// Descarga el modelo de voz (al salir del proyecto).
+async fn voice_unload(State(st): State<Shared>) -> Json<serde_json::Value> {
+    let voice = st.voice.clone();
+    let was = tokio::task::spawn_blocking(move || voice.unload()).await.unwrap_or(false);
+    Json(json!({ "unloaded": was }))
 }
