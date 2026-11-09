@@ -30,6 +30,53 @@ const NOISE: &[&str] = &[
     "accessing absolute path",
 ];
 
+static RE_TEX_WARN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:LaTeX|Package [\w-]+|Class [\w-]+) Warning: (.*)$").unwrap());
+static RE_INPUT_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"on input line (\d+)\.?").unwrap());
+static RE_BOX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^((?:Over|Under)full \\[hv]box .*?)(?: in paragraph at lines (\d+)--\d+| detected at line (\d+))?$").unwrap());
+
+/// Avisos del `.log` de TeX que Tectonic no muestra en su salida (referencias sin
+/// definir, citas, cajas que se salen del margen…). El archivo no se sabe con
+/// seguridad (el log no lo dice de forma fiable), así que va sin archivo.
+pub fn parse_tex_log(log: &str) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = Vec::new();
+    let lines: Vec<&str> = log.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i].trim_end();
+        let found = if let Some(c) = RE_TEX_WARN.captures(l) {
+            // El aviso sigue en las líneas siguientes hasta una línea vacía; las de
+            // paquete empiezan con «(paquete)».
+            let mut msg = c[1].to_string();
+            while i + 1 < lines.len() {
+                let next = lines[i + 1].trim();
+                if next.is_empty() { break; }
+                let next = next.strip_prefix('(').and_then(|r| r.split_once(')')).map(|(_, r)| r.trim()).unwrap_or(next);
+                msg.push(' ');
+                msg.push_str(next);
+                i += 1;
+            }
+            let line = RE_INPUT_LINE.captures(&msg).and_then(|c| c[1].parse().ok());
+            let msg = RE_INPUT_LINE.replace(&msg, "").split_whitespace().collect::<Vec<_>>().join(" ");
+            let msg = msg.trim_end_matches('.').to_string();
+            Some((msg, line))
+        } else if let Some(c) = RE_BOX.captures(l) {
+            let line = c.get(2).or(c.get(3)).and_then(|m| m.as_str().parse().ok());
+            Some((c[1].to_string(), line))
+        } else {
+            None
+        };
+        if let Some((message, line)) = found {
+            if !message.is_empty() && !out.iter().any(|d| d.message == message && d.line == line) {
+                out.push(Diagnostic { severity: Severity::Warning, file: None, line, message });
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 pub fn parse(output: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for line in output.lines() {

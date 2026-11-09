@@ -118,6 +118,10 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           h("button", { class: "btn ghost", title: "Alejar", onclick: () => pdf.setZoom(-0.1) }, icons.zoomOut()),
           h("button", { class: "btn ghost", title: "Acercar", onclick: () => pdf.setZoom(0.1) }, icons.zoomIn()),
           h("button", { class: "btn ghost", title: "Ver en el PDF la línea del cursor (Alt+Enter)", onclick: () => void syncToPdf() }, icons.locate()),
+          h("button", {
+            class: "btn ghost", title: "Abrir el PDF en otra ventana (lectura o presentación; se actualiza al compilar)",
+            onclick: () => { window.open(`/p/${encodeURIComponent(project)}/vista`, `tinta-vista-${project}`, "popup,width=1100,height=850"); },
+          }, icons.external()),
           h("a", { class: "btn ghost", href: `${pdfUrl}?download=true`, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download()),
         ),
         pdf.el, problems,
@@ -230,12 +234,33 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     }
   };
 
+  // Las advertencias se pueden ocultar (los errores siempre se ven). Se recuerda por navegador.
+  let hideWarnings = false;
+  try { hideWarnings = localStorage.getItem("tinta.hideWarnings") === "1"; } catch { /* sin almacenamiento */ }
+  let lastResult: CompileResult | null = null;
   const showProblems = (res: CompileResult) => {
-    const diags = res.diagnostics;
-    if (diags.length === 0 && res.ok) { problems.replaceChildren(); return; }
-    const errors = diags.filter((d) => d.severity === "error").length;
+    lastResult = res;
+    const all = res.diagnostics;
+    const errors = all.filter((d) => d.severity === "error").length;
+    const warnings = all.length - errors;
+    if (all.length === 0 && res.ok) { problems.replaceChildren(); return; }
+    const toggle = warnings > 0 ? h("button", {
+      class: "link-btn",
+      onclick: () => {
+        hideWarnings = !hideWarnings;
+        try { localStorage.setItem("tinta.hideWarnings", hideWarnings ? "1" : "0"); } catch { /* da igual */ }
+        if (lastResult) showProblems(lastResult);
+      },
+    }, hideWarnings ? "Mostrar advertencias" : "Ocultar advertencias") : null;
+    if (hideWarnings && errors === 0 && res.ok) {
+      problems.replaceChildren(h("div", { class: "problems-collapsed" }, `${warnings} advertencia(s) oculta(s)`, toggle));
+      return;
+    }
+    const diags = hideWarnings ? all.filter((d) => d.severity === "error") : all;
     const parts: Node[] = [
-      h("h3", {}, res.ok ? `${diags.length} advertencia(s)` : `${errors} error(es) · ${diags.length - errors} advertencia(s)`),
+      h("div", { class: "problems-head" },
+        h("h3", {}, res.ok ? `${warnings} advertencia(s)` : `${errors} error(es) · ${warnings} advertencia(s)${hideWarnings && warnings ? " (ocultas)" : ""}`),
+        toggle),
       h("ul", {}, ...diags.map((d) => h("li", { onclick: () => void jumpTo(d) },
         h("span", { class: `sev-${d.severity}` }, d.severity === "error" ? "Error" : "Aviso"),
         d.file ? h("span", { class: "loc" }, `${d.file}${d.line ? `:${d.line}` : ""}`) : null,

@@ -60,3 +60,29 @@ async fn blocks_reading_outside_project() {
     assert!(r.diagnostics.iter().any(|d| d.message.starts_with("Seguridad")), "{r:#?}");
     assert!(!dir.join(".tinta/build/main.pdf").exists());
 }
+
+#[test]
+fn tex_log_warnings() {
+    let log = r"(./main.tex
+LaTeX Warning: Reference `nada' on page 1 undefined on input line 7.
+
+Package natbib Warning: Citation `knuth' on page 2 undefined on input line 9
+(natbib)                which is not in the database.
+
+Overfull \hbox (12.3pt too wide) in paragraph at lines 20--22
+[]\TU/lmr/m/n/10 texto
+
+LaTeX Warning: Reference `nada' on page 1 undefined on input line 7.
+
+LaTeX Warning: There were undefined references.
+";
+    let d = logparse::parse_tex_log(log);
+    let got: Vec<_> = d.iter().map(|d| (d.message.as_str(), d.line)).collect();
+    assert_eq!(got, vec![
+        ("Reference `nada' on page 1 undefined", Some(7)),
+        ("Citation `knuth' on page 2 undefined which is not in the database", Some(9)),
+        (r"Overfull \hbox (12.3pt too wide)", Some(20)),
+        ("There were undefined references", None),
+    ]);
+    assert!(d.iter().all(|d| d.severity == logparse::Severity::Warning && d.file.is_none()));
+}

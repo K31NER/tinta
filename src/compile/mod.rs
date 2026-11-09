@@ -150,7 +150,17 @@ impl Compiler {
 
         let mut log = String::from_utf8_lossy(&output.stdout).into_owned();
         log.push_str(&String::from_utf8_lossy(&output.stderr));
-        let diagnostics = logparse::parse(&log);
+        let mut diagnostics = logparse::parse(&log);
+        // Avisos de LaTeX que solo quedan en el .log (no en la salida de Tectonic).
+        let tex_log = out_dir.join(format!("{}.log", main.trim_end_matches(".tex")));
+        if let Ok(bytes) = std::fs::read(&tex_log) {
+            for d in logparse::parse_tex_log(&String::from_utf8_lossy(&bytes)) {
+                let dup = diagnostics.iter().any(|e| e.message.contains(&d.message) || d.message.contains(&e.message));
+                if !dup && diagnostics.len() < 200 {
+                    diagnostics.push(d);
+                }
+            }
+        }
         if log.len() > 64 * 1024 {
             let cut = log.len() - 64 * 1024;
             let cut = (cut..log.len()).find(|&i| log.is_char_boundary(i)).unwrap_or(cut);
