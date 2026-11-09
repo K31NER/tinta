@@ -153,5 +153,7 @@ async fn view_only_websocket_ignores_edits() {
     st.invites.set_role(&id, Role::Edit);
     ws.send(tokio_tungstenite::tungstenite::Message::Binary(msg.into())).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(content().starts_with("HACK"), "{}", content());
+    // Con permiso, el cambio entra. (Dónde exactamente lo decide Yjs: el cambio viene de un
+    // documento vacío con un id de cliente al azar, así que puede quedar antes o después del texto.)
+    assert!(content().contains("HACK"), "{}", content());
 }
