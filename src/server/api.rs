@@ -54,9 +54,12 @@ type ApiResult<T> = Result<T, ApiError>;
 pub fn local_routes() -> Router<Shared> {
     Router::new()
         .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/projects/import", post(import_project))
         .route("/api/projects/{name}", axum::routing::patch(rename_project).delete(delete_project))
         .route("/api/projects/{name}/invites", get(list_invites).post(create_invite))
         .route("/api/invites/{id}", axum::routing::delete(revoke_invite))
+        .route("/api/app", get(app_info))
+        .route("/api/app/uninstall", post(app_uninstall))
         .route("/api/tunnel", get(tunnel_status))
         .route("/api/tunnel/start", post(tunnel_start))
         .route("/api/tunnel/stop", post(tunnel_stop))
@@ -360,5 +363,47 @@ async fn delete_project(State(st): State<Shared>, Path(name): Path<String>) -> A
     tokio::task::spawn_blocking(move || projects::trash(&root, &name))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ── Importar un proyecto (.tex sueltos o .zip) ──
+
+async fn import_project(
+    State(st): State<Shared>,
+    mut form: axum::extract::Multipart,
+) -> ApiResult<Json<crate::import::Report>> {
+    let bad = |e: axum::extract::multipart::MultipartError| ApiError(StatusCode::BAD_REQUEST, format!("subida incompleta: {e}"));
+    let mut name = String::new();
+    let mut uploads = Vec::new();
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name() {
+            Some("name") => name = field.text().await.map_err(bad)?,
+            Some("files") => {
+                let filename = field.file_name().unwrap_or("archivo").to_string();
+                let data = field.bytes().await.map_err(bad)?.to_vec();
+                uploads.push(crate::import::Upload { filename, data });
+            }
+            _ => {}
+        }
+    }
+    let root = st.root.clone();
+    let report = tokio::task::spawn_blocking(move || crate::import::import(&root, &name, uploads))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(report))
+}
+
+// ── App de escritorio ──
+
+async fn app_info(State(st): State<Shared>) -> Json<serde_json::Value> {
+    Json(json!({
+        "desktop": crate::app::is_desktop(),
+        "uninstall": crate::app::uninstall_kind(),
+        "root": st.root.display().to_string(),
+    }))
+}
+
+async fn app_uninstall() -> ApiResult<Json<serde_json::Value>> {
+    crate::app::uninstall().map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(json!({ "ok": true })))
 }

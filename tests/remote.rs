@@ -236,3 +236,17 @@ async fn guest_setup() -> (tempfile::TempDir, Shared, String) {
     let (session, _) = st.invites.redeem(&token).unwrap();
     (t, st, session)
 }
+
+#[tokio::test]
+async fn guests_cannot_import_or_uninstall() {
+    let (_t, st, session) = guest_setup().await;
+    let app = server::remote_router(st.clone());
+    for (method, uri) in [("POST", "/api/projects/import"), ("GET", "/api/app"), ("POST", "/api/app/uninstall")] {
+        let r = app.clone().oneshot(
+            Request::builder().method(method).uri(uri).header("host", PUBLIC)
+                .header("origin", format!("https://{PUBLIC}")).header("cookie", format!("{SESSION_COOKIE}={session}"))
+                .body(Body::empty()).unwrap(),
+        ).await.unwrap();
+        assert!(!r.status().is_success(), "{method} {uri}: {}", r.status());
+    }
+}

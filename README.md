@@ -99,6 +99,15 @@ Cada proyecto es una subcarpeta de `~/Tinta` (en Windows, `C:\Users\<tú>\Tinta`
 
 En la pantalla de proyectos, pasa el ratón por una tarjeta para **renombrar** o **eliminar** el proyecto. Al eliminarlo, se mueve a la Papelera del sistema y puedes recuperarlo desde ahí. No se puede renombrar ni eliminar un proyecto mientras esté abierto en otra ventana o lo use un invitado; además, al hacerlo se revocan sus invitaciones.
 
+Para **importar** un proyecto, pulsa *Importar* en la pantalla de proyectos (o arrastra los archivos a la página). Puedes elegir:
+
+- un `.tex` suelto, junto con sus imágenes o su `.bib` si los seleccionas a la vez;
+- un `.zip` con el proyecto entero, que es como exportan Overleaf y Prism (*Menú → Download → Source*). Si todo está dentro de una carpeta, se quita ese nivel.
+
+Al importar un `.zip` se ignoran los archivos ocultos y se rechazan las rutas que intenten salir de la carpeta. Además, hay un límite de 5.000 archivos y 500 MB descomprimidos. El tamaño del archivo subido está limitado por `max_upload_mb`.
+
+En la app de escritorio instalada, al pie de la pantalla de proyectos está **Desinstalar Tinta**. En Windows abre el desinstalador; en macOS mueve la app a la Papelera. Tus proyectos no se borran.
+
 Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) para cerrar Tinta. Al cerrarlo se guarda todo, se cierra el túnel y dejan de funcionar todos los enlaces de invitación.
 
 ### En el editor

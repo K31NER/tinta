@@ -114,3 +114,22 @@ export async function renameProject(name: string, newName: string): Promise<stri
 export async function deleteProject(name: string): Promise<void> {
   await check(await fetch(p(name), { method: "DELETE" }));
 }
+
+export interface ImportReport { name: string; files: number; skipped: string[]; main: string | null }
+
+export async function importProject(name: string, files: File[]): Promise<ImportReport> {
+  const form = new FormData();
+  form.append("name", name);
+  for (const f of files) form.append("files", f, f.name);
+  return (await check(await fetch("/api/projects/import", { method: "POST", body: form }))).json();
+}
+
+export interface AppInfo { desktop: boolean; uninstall: "windows" | "macos" | null; root: string }
+
+export async function appInfo(): Promise<AppInfo> {
+  return (await check(await fetch("/api/app"))).json();
+}
+
+export async function uninstallApp(): Promise<void> {
+  await check(await fetch("/api/app/uninstall", { method: "POST" }));
+}

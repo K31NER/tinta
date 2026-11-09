@@ -238,3 +238,10 @@ input.field:focus { border-color: var(--text); }
 .card-actions .btn.ghost.del:hover { color: var(--error); }
 @media (hover: none) { .card-actions { opacity: 1; } }
 .project-grid .empty { grid-column: 1 / -1; }
+
+/* ───────── Importar / pie de la portada ───────── */
+.home.drop { outline: 2px dashed var(--accent); outline-offset: 8px; border-radius: 16px; }
+.home-foot { margin-top: 56px; display: flex; justify-content: center; }
+.home-foot .btn { color: var(--faint); }
+.home-foot .btn:hover { color: var(--error); }
+@media (max-width: 640px) { .new-project { flex-wrap: wrap; } .new-project input { flex-basis: 100%; } }

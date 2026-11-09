@@ -81,6 +81,50 @@ fn download_path(url: &Url, proposed: &std::path::Path) -> PathBuf {
     (0..1000).map(|n| dir.join(name(n))).find(|p| !p.exists()).unwrap_or_else(|| dir.join(name(0)))
 }
 
+/// Cierra la app un momento después (para que la respuesta HTTP llegue antes).
+fn exit_soon(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        handle.exit(0);
+    });
+}
+
+/// Cómo desinstalar la app instalada (no existe en una copia suelta o de desarrollo).
+fn uninstaller(handle: tauri::AppHandle) -> Option<(&'static str, tinta::app::Action)> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(windows)]
+    {
+        // El instalador NSIS deja uninstall.exe junto al programa.
+        let un = exe.parent()?.join("uninstall.exe");
+        if !un.is_file() {
+            return None;
+        }
+        Some(("windows", Box::new(move || {
+            std::process::Command::new(&un).spawn()?;
+            exit_soon(handle.clone());
+            Ok(())
+        })))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // …/Tinta.app/Contents/MacOS/tinta-app → Tinta.app (no si se ejecuta desde el .dmg).
+        let bundle = exe.ancestors().nth(3)?.to_path_buf();
+        if bundle.extension().is_none_or(|e| e != "app") || bundle.starts_with("/Volumes") {
+            return None;
+        }
+        Some(("macos", Box::new(move || {
+            trash::delete(&bundle)?;
+            exit_soon(handle.clone());
+            Ok(())
+        })))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (exe, handle);
+        None
+    }
+}
+
 fn main() {
     fix_path();
     let started = tauri::async_runtime::block_on(start_server());
@@ -112,6 +156,8 @@ fn main() {
             let origin = url.origin();
             app.manage::<Server>(Mutex::new(Some(srv)));
 
+            // Antes de abrir la ventana, para que la página ya lo vea.
+            tinta::app::register_desktop(uninstaller(app.handle().clone()));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Tinta")
                 .inner_size(1360.0, 860.0)

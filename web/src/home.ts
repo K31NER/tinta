@@ -1,5 +1,5 @@
 // Vista: lista y creación de proyectos.
-import { createProject, deleteProject, listProjects, renameProject } from "./api";
+import { appInfo, createProject, deleteProject, importProject, listProjects, renameProject, uninstallApp } from "./api";
 import { askConfirm, askText } from "./ui";
 import { h } from "./dom";
 import { icons } from "./icons";
@@ -25,14 +25,66 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     } catch (ex) {
       err.textContent = (ex as Error).message;
     }
-  } }, input, h("button", { class: "btn primary", type: "submit" }, icons.plus(), "Nuevo proyecto"));
+  } }, input,
+    h("button", { class: "btn primary", type: "submit" }, icons.plus(), "Nuevo proyecto"),
+    h("button", { class: "btn", type: "button", title: "Importar un .tex (con sus imágenes) o un .zip de Overleaf", onclick: () => fileInput.click() }, icons.upload(), "Importar"),
+  );
 
-  root.replaceChildren(h("main", { class: "home" },
+  // ── Importar (.tex sueltos o .zip) ──
+  const fileInput = h("input", { type: "file", multiple: true, hidden: true, accept: ".tex,.zip,.bib,.sty,.cls,.bst,.png,.jpg,.jpeg,.pdf,.eps" });
+  const doImport = async (files: File[]) => {
+    if (files.length === 0) return;
+    const lead = files.find((f) => /\.zip$/i.test(f.name)) ?? files.find((f) => /\.tex$/i.test(f.name));
+    if (!lead) { err.textContent = "Elige al menos un archivo .tex o un .zip con el proyecto."; return; }
+    const suggested = lead.name.replace(/\.(zip|tex)$/i, "").replace(/[\\/:*?"<>|%~#{}$^&]+/g, " ").trim() || "Proyecto importado";
+    const others = files.length - 1;
+    const name = await askText("Importar proyecto", {
+      label: `Desde «${lead.name}»${others > 0 ? ` y ${others} archivo${others === 1 ? "" : "s"} más` : ""}. Nombre del proyecto nuevo:`,
+      value: suggested, ok: "Importar",
+    });
+    if (!name) return;
+    err.textContent = "";
+    try {
+      const rep = await importProject(name, files);
+      if (rep.skipped.length > 0) {
+        await askConfirm("Proyecto importado",
+          `Se importaron ${rep.files} archivos. Se omitieron ${rep.skipped.length} por tener rutas no permitidas: ${rep.skipped.slice(0, 5).join(", ")}${rep.skipped.length > 5 ? "…" : ""}`, "Abrir proyecto");
+      }
+      location.href = `/p/${encodeURIComponent(rep.name)}`;
+    } catch (ex) {
+      err.textContent = (ex as Error).message;
+    }
+  };
+  fileInput.addEventListener("change", () => { const fs = [...(fileInput.files ?? [])]; fileInput.value = ""; void doImport(fs); });
+
+  // ── Desinstalar (solo en la app de escritorio instalada) ──
+  const footer = h("footer", { class: "home-foot" });
+  void appInfo().then((info) => {
+    if (!info.uninstall) return;
+    footer.append(h("button", { class: "btn ghost small", onclick: async () => {
+      const ok = await askConfirm("¿Desinstalar Tinta?",
+        (info.uninstall === "windows"
+          ? "Se abrirá el desinstalador de Windows y Tinta se cerrará. "
+          : "Tinta se moverá a la Papelera y se cerrará. ")
+        + `Tus proyectos no se borran: siguen en ${info.root}.`,
+        "Desinstalar", true);
+      if (!ok) return;
+      try { await uninstallApp(); } catch (ex) { err.textContent = (ex as Error).message; }
+    } }, icons.trash(), "Desinstalar Tinta"));
+  }).catch(() => { /* sin info: no se muestra */ });
+
+  const main = h("main", { class: "home" },
     h("div", { class: "brand" }, icons.logo(), h("h1", {}, "Tinta")),
-    where, form, err,
+    where, form, fileInput, err,
     h("p", { class: "section-label" }, "Proyectos"),
     grid,
-  ));
+    footer,
+  );
+  // Arrastrar un .zip o .tex a la página también importa.
+  main.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
+  main.addEventListener("dragleave", (e) => { if (!main.contains(e.relatedTarget as Node)) main.classList.remove("drop"); });
+  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); void doImport([...(e.dataTransfer?.files ?? [])]); });
+  root.replaceChildren(main);
 
   try {
     const { projects, root: dir } = await listProjects();
