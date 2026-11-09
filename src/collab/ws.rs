@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::extract::ws::{Message as WsMessage, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::broadcast::error::RecvError;
+use tokio_util::sync::CancellationToken;
 use yrs::encoding::read::Cursor;
 use yrs::sync::{Message, MessageReader, SyncMessage};
 use yrs::updates::decoder::{Decode, DecoderV1};
@@ -16,7 +17,8 @@ use yrs::{ReadTxn, Transact, Update};
 use super::{Collab, ProjectHub, Room};
 
 /// Atiende a un cliente de una sala hasta que se desconecta.
-pub async fn serve_doc(collab: Arc<Collab>, room: Arc<Room>, socket: WebSocket) {
+/// `stop` se cancela al revocar la invitación (remotos) o al cerrar Tinta.
+pub async fn serve_doc(collab: Arc<Collab>, room: Arc<Room>, socket: WebSocket, stop: CancellationToken) {
     let (mut sink, mut stream) = socket.split();
     // Suscribirse ANTES de enviar el estado inicial para no perder cambios.
     let mut rx = room.tx.subscribe();
@@ -43,6 +45,7 @@ pub async fn serve_doc(collab: Arc<Collab>, room: Arc<Room>, socket: WebSocket) 
 
     while ok {
         tokio::select! {
+            _ = stop.cancelled() => { let _ = sink.send(WsMessage::Close(None)).await; break; }
             incoming = stream.next() => match incoming {
                 Some(Ok(WsMessage::Binary(data))) => match handle(&room, &data, &mut my_clients) {
                     Ok(replies) => {
@@ -120,7 +123,7 @@ fn handle(room: &Room, data: &[u8], my_clients: &mut HashSet<ClientID>) -> Resul
 }
 
 /// Canal de eventos del proyecto (compilación, guardados). Solo servidor → cliente.
-pub async fn serve_events(hub: Arc<ProjectHub>, socket: WebSocket) {
+pub async fn serve_events(hub: Arc<ProjectHub>, socket: WebSocket, stop: CancellationToken) {
     let (mut sink, mut stream) = socket.split();
     let mut rx = hub.events.subscribe();
     let last = hub.last_result.lock().unwrap().clone();
@@ -132,6 +135,7 @@ pub async fn serve_events(hub: Arc<ProjectHub>, socket: WebSocket) {
     }
     loop {
         tokio::select! {
+            _ = stop.cancelled() => { let _ = sink.send(WsMessage::Close(None)).await; break; }
             incoming = stream.next() => match incoming {
                 Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}

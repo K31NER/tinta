@@ -8,8 +8,9 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { tags as t } from "@lezer/highlight";
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
-import { compile, fetchPdf, listFiles, type CompileResult, type Diagnostic, type FileEntry } from "./api";
-import { localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
+import { compile, fetchPdf, listFiles, me as whoAmI, type CompileResult, type Diagnostic, type FileEntry } from "./api";
+import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
+import { openInviteDialog } from "./invite";
 import { h } from "./dom";
 import { icons } from "./icons";
 import { PdfView } from "./pdf";
@@ -30,7 +31,13 @@ const lightHighlight = HighlightStyle.define([
 
 export async function renderEditor(root: HTMLElement, project: string): Promise<void> {
   document.title = `${project} · Tinta`;
-  const me = localUser();
+  const who = await whoAmI().catch(() => ({ role: "local" as const, name: "" }));
+  const role = who.role;
+  if (role === "remote" && !hasSavedName()) {
+    const n = prompt("¿Cómo te llamas? (lo verán los demás junto a tu cursor)")?.trim();
+    if (n) saveUserName(n);
+  }
+  const me = localUser(who.name);
 
   // ── Estructura ──
   const statusPill = h("span", { class: "status-pill" });
@@ -47,13 +54,20 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   root.replaceChildren(h("div", { class: "workspace" },
     h("header", { class: "topbar" },
-      h("nav", { class: "crumbs" },
-        h("a", { href: "/", title: "Proyectos" }, icons.logo(), "Proyectos"),
-        h("span", { class: "sep" }, "/"),
-        h("span", { class: "project-name" }, project),
-      ),
+      role === "local"
+        ? h("nav", { class: "crumbs" },
+            h("a", { href: "/", title: "Proyectos" }, icons.logo(), "Proyectos"),
+            h("span", { class: "sep" }, "/"),
+            h("span", { class: "project-name" }, project))
+        : h("nav", { class: "crumbs" },
+            h("span", { class: "guest-brand" }, icons.logo(), "Tinta"),
+            h("span", { class: "sep" }, "/"),
+            h("span", { class: "project-name" }, project),
+            h("span", { class: "guest-badge" }, "Invitado")),
       h("span", { class: "spacer" }),
-      presence, connDot, statusPill, compileBtn,
+      presence, connDot, statusPill,
+      role === "local" ? h("button", { class: "btn", onclick: () => openInviteDialog(project) }, icons.share(), "Invitar") : null,
+      compileBtn,
     ),
     h("div", { class: "panes" },
       h("aside", { class: "sidebar" }, h("p", { class: "section-label" }, "Archivos"), fileList),
@@ -194,13 +208,34 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   compileBtn.addEventListener("click", () => void compileNow());
 
-  projectEvents(project, (ev) => {
+  const stopEvents = projectEvents(project, (ev) => {
     if (ev.type === "compiling") setStatus("Compilando…", "busy");
     else if (ev.type === "compiled") void showResult(ev.result as CompileResult);
     else if (ev.type === "error") setStatus(ev.message, "err");
     else if (ev.type === "files_changed") void refreshFiles();
     else if (ev.type === "external_change") setStatus(`${ev.path} cambió en disco · actualizado`, "ok");
-  }, (up) => { eventsUp = up; });
+  }, (up) => {
+    eventsUp = up;
+    if (!up && role === "remote") void checkAccess();
+  });
+
+  // Invitado: si la invitación se revoca o el túnel se cierra, avisar y dejar de reconectar.
+  let ended = false;
+  const checkAccess = async () => {
+    if (ended) return;
+    let status = 0;
+    try { status = (await fetch("/api/me", { cache: "no-store" })).status; } catch { status = 0; }
+    if (status === 200 || ended) return;
+    if (status !== 401 && status !== 403 && status < 500) return;
+    ended = true;
+    stopEvents();
+    session?.destroy();
+    session = null;
+    document.body.append(h("div", { class: "overlay" }, h("div", { class: "card" },
+      h("h2", {}, "La sesión terminó"),
+      h("p", { class: "muted" }, "Quien te invitó revocó el enlace o cerró el túnel. Tus cambios ya estaban guardados en su equipo. Pide un enlace nuevo para volver a entrar."),
+    )));
+  };
 
   const refreshFiles = async () => {
     try {

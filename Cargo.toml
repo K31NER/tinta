@@ -6,22 +6,27 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws", "multipart"] }
+base64 = "0.23.1"
 clap = { version = "4.6.7", features = ["derive"] }
 directories = "6.0.0"
 dunce = "1.0.5"
 futures-util = "0.3.34"
+getrandom = "0.4.3"
 mime_guess = "2.0.5"
 notify = "8.2.2"
 open = "5.4.5"
+percent-encoding = "2.3.2"
 regex = "1.13.1"
 rust-embed = "8.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.1"
 similar = "3.2.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
+tokio-util = "0.7.20"
 toml = "1.2.1"
-tower-http = { version = "0.7.1", features = ["fs", "trace"] }
+tower-http = { version = "0.7.1", features = ["fs", "set-header", "trace"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 yrs = { version = "0.28.1", features = ["sync"] }
@@ -33,3 +38,6 @@ serde_json = "1.0.154"
 tempfile = "3.27.0"
 tokio-tungstenite = "0.30.0"
 tower = { version = "0.5.3", features = ["util"] }
+
+[target."cfg(windows)".dependencies]
+win32job = "2.0.3"

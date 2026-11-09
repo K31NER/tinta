@@ -7,14 +7,14 @@ const COLORS = ["#2f6feb", "#d1242f", "#1a7f37", "#8250df", "#bf3989", "#9a6700"
 export interface LocalUser { name: string; color: string; colorLight: string }
 
 /** Identidad local, recordada en este navegador. */
-export function localUser(): LocalUser {
+export function localUser(defaultName?: string): LocalUser {
   let name = "";
   let color = "";
   try {
     name = localStorage.getItem("tinta.name") ?? "";
     color = localStorage.getItem("tinta.color") ?? "";
   } catch { /* almacenamiento no disponible */ }
-  if (!name) name = `Invitado ${Math.floor(100 + Math.random() * 900)}`;
+  if (!name) name = defaultName?.trim() || `Invitado ${Math.floor(100 + Math.random() * 900)}`;
   if (!color) color = COLORS[Math.floor(Math.random() * COLORS.length)];
   try {
     localStorage.setItem("tinta.name", name);
@@ -78,4 +78,8 @@ export function projectEvents(project: string, onEvent: (ev: any) => void, onCon
   };
   connect();
   return () => { closed = true; ws?.close(); };
+}
+
+export function hasSavedName(): boolean {
+  try { return !!localStorage.getItem("tinta.name"); } catch { return false; }
 }

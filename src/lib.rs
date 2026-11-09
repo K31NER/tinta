@@ -4,4 +4,6 @@ pub mod config;
 pub mod deps;
 pub mod paths;
 pub mod projects;
+pub mod remote;
 pub mod server;
+pub mod tunnel;

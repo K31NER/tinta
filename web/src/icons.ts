@@ -16,6 +16,7 @@ export const icons = {
   play: () => svg(`<path d="m7 4 13 8-13 8z"/>`),
   download: () => svg(`<path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/>`),
   plus: () => svg(`<path d="M12 5v14M5 12h14"/>`),
+  share: () => svg(`<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>`),
   back: () => svg(`<path d="m15 18-6-6 6-6"/>`),
   zoomIn: () => svg(`<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>`),
   zoomOut: () => svg(`<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6"/>`),

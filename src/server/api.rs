@@ -10,7 +10,8 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::Shared;
+use super::{Access, Shared};
+use axum::Extension;
 use crate::collab;
 use crate::compile::{self, CompileResult};
 use crate::paths::{self, PathError};
@@ -49,15 +50,71 @@ impl From<std::io::Error> for ApiError {
 
 type ApiResult<T> = Result<T, ApiError>;
 
-pub fn routes() -> Router<Shared> {
+/// Rutas solo para el usuario local (lista de proyectos, invitaciones, túnel).
+pub fn local_routes() -> Router<Shared> {
     Router::new()
         .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/projects/{name}/invites", get(list_invites).post(create_invite))
+        .route("/api/invites/{id}", axum::routing::delete(revoke_invite))
+        .route("/api/tunnel", get(tunnel_status))
+        .route("/api/tunnel/start", post(tunnel_start))
+        .route("/api/tunnel/stop", post(tunnel_stop))
+}
+
+/// Rutas de un proyecto (para locales y para invitados de ese proyecto).
+pub fn project_routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/me", get(me))
         .route("/api/projects/{name}/files", get(list_files))
         .route("/api/projects/{name}/file", get(read_file).put(write_file))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
         .route("/ws/doc/{name}/{*path}", get(ws_doc))
         .route("/ws/events/{name}", get(ws_events))
+}
+
+async fn me(Extension(access): Extension<Access>) -> Json<serde_json::Value> {
+    match access {
+        Access::Local => {
+            let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
+            Json(json!({ "role": "local", "name": name }))
+        }
+        Access::Remote(s) => Json(json!({ "role": "remote", "project": s.project })),
+    }
+}
+
+async fn list_invites(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+    paths::project_dir(&st.root, &name)?;
+    Ok(Json(json!({ "invites": st.invites.list(Some(&name)), "tunnel": st.tunnel_url() })))
+}
+
+async fn create_invite(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let base = st.ensure_tunnel().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let (id, token) = st.invites.create(&name, dir);
+    Ok(Json(json!({ "id": id, "url": format!("{base}/join/{token}") })))
+}
+
+async fn revoke_invite(State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+    if st.invites.revoke(&id) {
+        Ok(Json(json!({ "ok": true })))
+    } else {
+        Err(ApiError(StatusCode::NOT_FOUND, "invitación no encontrada".into()))
+    }
+}
+
+async fn tunnel_status(State(st): State<Shared>) -> Json<serde_json::Value> {
+    Json(json!({ "running": st.tunnel_url().is_some(), "url": st.tunnel_url() }))
+}
+
+async fn tunnel_start(State(st): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
+    let url = st.ensure_tunnel().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(json!({ "running": true, "url": url })))
+}
+
+async fn tunnel_stop(State(st): State<Shared>) -> Json<serde_json::Value> {
+    st.stop_tunnel().await;
+    Json(json!({ "running": false }))
 }
 
 async fn list_projects(State(st): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
@@ -131,6 +188,7 @@ async fn compile_project(State(st): State<Shared>, Path(name): Path<String>) -> 
 async fn ws_doc(
     State(st): State<Shared>,
     Path((name, path)): Path<(String, String)>,
+    Extension(access): Extension<Access>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let dir = paths::project_dir(&st.root, &name)?;
@@ -143,6 +201,7 @@ async fn ws_doc(
         return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "archivo demasiado grande".into()));
     }
     let collab = st.collab.clone();
+    let stop = st.stop_token(&access);
     let room = collab.join(&dir, &path, &full).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(ws
         .max_message_size(st.cfg.max_upload_bytes * 2)
@@ -151,17 +210,19 @@ async fn ws_doc(
             let room = room.clone();
             move |_| collab.leave(&room)
         })
-        .on_upgrade(move |socket| collab::ws::serve_doc(collab, room, socket)))
+        .on_upgrade(move |socket| collab::ws::serve_doc(collab, room, socket, stop)))
 }
 
 async fn ws_events(
     State(st): State<Shared>,
     Path(name): Path<String>,
+    Extension(access): Extension<Access>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let dir = paths::project_dir(&st.root, &name)?;
     let hub = st.collab.hub(&dir);
-    Ok(ws.max_message_size(64 * 1024).on_upgrade(move |socket| collab::ws::serve_events(hub, socket)))
+    let stop = st.stop_token(&access);
+    Ok(ws.max_message_size(64 * 1024).on_upgrade(move |socket| collab::ws::serve_events(hub, socket, stop)))
 }
 
 async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Response> {
