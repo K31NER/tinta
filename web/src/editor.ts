@@ -9,7 +9,7 @@ import { tags as t } from "@lezer/highlight";
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
-  compile, fetchPdf, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
+  compile, createFolder, fetchPdf, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
   type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
@@ -52,14 +52,25 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const fileList = h("ul", { class: "file-list" });
   const outlineList = h("ul", { class: "outline" });
   const sym = new ProjectSymbols(project);
+  // Carpeta destino: donde se crean archivos/carpetas y se suben imágenes (clic en una carpeta para elegirla).
+  let targetDir = "";
+  const targetBar = h("div", { class: "target-bar", hidden: true });
+  const setTarget = (dir: string) => {
+    targetDir = dir;
+    targetBar.hidden = !dir;
+    targetBar.replaceChildren(icons.folder(), h("span", {}, `Destino: ${dir}/`),
+      h("button", { class: "icon-btn", title: "Volver a la raíz del proyecto", onclick: () => setTarget("") }, "×"));
+    for (const b of fileList.querySelectorAll<HTMLElement>("li.folder > button")) b.classList.toggle("target", b.dataset.dir === dir);
+  };
   const uploadInput = h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,application/pdf,.eps", hidden: true });
   const sidebar = h("aside", { class: "sidebar" },
     h("div", { class: "sidebar-head" },
       h("p", { class: "section-label" }, "Archivos"),
       h("button", { class: "btn ghost", title: "Nuevo archivo", onclick: () => void newFile() }, icons.newFile()),
+      h("button", { class: "btn ghost", title: "Nueva carpeta", onclick: () => void newFolder() }, icons.newFolder()),
       h("button", { class: "btn ghost", title: "Subir imágenes", onclick: () => uploadInput.click() }, icons.upload()),
     ),
-    fileList, uploadInput,
+    targetBar, fileList, uploadInput,
     h("p", { class: "sidebar-hint" }, "Arrastra aquí imágenes para subirlas."),
     h("div", { class: "sidebar-head outline-head" }, h("p", { class: "section-label" }, "Esquema")),
     outlineList,
@@ -313,8 +324,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   const refreshFiles = async () => {
     try {
-      const { files, main } = await listFiles(project);
-      renderFiles(files, main);
+      const { files, main, dirs } = await listFiles(project);
+      renderFiles(files, main, dirs);
     } catch { /* se reintenta en el próximo evento */ }
   };
 
@@ -327,10 +338,18 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     for (const b of fileList.querySelectorAll<HTMLElement>("button[data-path]")) b.classList.toggle("active", b.dataset.path === currentPath);
   };
 
-  const renderFiles = (files: FileEntry[], main: string | null) => {
+  const renderFiles = (files: FileEntry[], main: string | null, dirs: string[] = []) => {
     const shown = files.filter((f) => TEXT_EXT.test(f.path) || IMG_EXT.test(f.path)).map((f) => f.path);
     knownFiles = new Set(shown);
     const tree: Dir = { dirs: new Map(), files: [] };
+    for (const dir of dirs) {
+      let d = tree;
+      for (const seg of dir.split("/")) {
+        if (!d.dirs.has(seg)) d.dirs.set(seg, { dirs: new Map(), files: [] });
+        d = d.dirs.get(seg)!;
+      }
+    }
+    if (targetDir && !dirs.includes(targetDir)) targetDir = "";
     for (const path of shown) {
       const parts = path.split("/");
       let d = tree;
@@ -347,8 +366,16 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         const li = h("li", { class: `folder${closed.has(key) ? " closed" : ""}` });
         li.append(
           h("button", {
-            title: key,
-            onclick: () => { li.classList.toggle("closed"); if (closed.has(key)) closed.delete(key); else closed.add(key); },
+            title: `${key} · clic: abrir/cerrar y elegir como destino`,
+            "data-dir": key,
+            onclick: () => {
+              // Primer clic en una carpeta abierta: solo la elige como destino; si ya lo era, la pliega.
+              if (targetDir === key || li.classList.contains("closed")) {
+                li.classList.toggle("closed");
+                if (closed.has(key)) closed.delete(key); else closed.add(key);
+              }
+              setTarget(key);
+            },
           }, icons.chevron(), icons.folder(), h("span", {}, name)),
           h("ul", {}, ...build(d.dirs.get(name)!, `${key}/`)),
         );
@@ -362,6 +389,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       }),
     ];
     fileList.replaceChildren(...build(tree, ""));
+    setTarget(targetDir);
     markActive();
   };
 
@@ -389,9 +417,10 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     .replace(/[\s/\\:*?"<>|%~#{}$^&]+/g, "-").replace(/^[.-]+/, "").replace(/-+/g, "-") || "archivo";
 
   const newFile = async () => {
-    let name = await askText("Nuevo archivo", { label: "Puede incluir carpetas, p. ej. capitulos/intro.tex", value: "capitulo.tex", ok: "Crear" });
+    let name = await askText("Nuevo archivo", { label: targetDir ? `Se creará en ${targetDir}/` : "Puede incluir carpetas, p. ej. capitulos/intro.tex", value: "capitulo.tex", ok: "Crear" });
     if (!name) return;
     name = name.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (targetDir) name = `${targetDir}/${name}`;
     if (!/\.[a-z]+$/i.test(name)) name += ".tex";
     try {
       await putFile(project, name, name.endsWith(".tex") ? "% " + name + "\n" : "");
@@ -403,14 +432,28 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     }
   };
 
-  const upload = async (list: FileList | File[]) => {
+  const newFolder = async () => {
+    const name = await askText("Nueva carpeta", { label: targetDir ? `Dentro de ${targetDir}/` : "Por ejemplo: figuras", value: "figuras", ok: "Crear", required: true });
+    if (!name) return;
+    const path = (targetDir ? targetDir + "/" : "") + name.replace(/\\/g, "/").split("/").filter(Boolean).map(safeName).join("/");
+    try {
+      await createFolder(project, path);
+      await refreshFiles();
+      setTarget(path);
+      setStatus(`Carpeta ${path}/ creada · lo que subas irá ahí`, "ok");
+    } catch (e) {
+      setStatus((e as Error).message, "err");
+    }
+  };
+
+  const upload = async (list: FileList | File[], dir = targetDir) => {
     let last = "";
     for (const file of Array.from(list)) {
       if (!IMG_EXT.test(file.name) || /\.svg$/i.test(file.name)) {
         setStatus(`${file.name}: solo imágenes PNG, JPG, PDF o EPS`, "err");
         continue;
       }
-      const name = safeName(file.name);
+      const name = (dir ? dir + "/" : "") + safeName(file.name);
       const exists = knownFiles.has(name);
       if (exists && !(await askConfirm("Reemplazar archivo", `Ya existe «${name}». ¿Reemplazarlo por el que estás subiendo?`, "Reemplazar", true))) continue;
       setStatus(`Subiendo ${name}…`, "busy");
@@ -435,7 +478,9 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   sidebar.addEventListener("drop", (e) => {
     e.preventDefault();
     sidebar.classList.remove("drop");
-    if (e.dataTransfer?.files.length) void upload(e.dataTransfer.files);
+    // Soltar encima de una carpeta del árbol sube a esa carpeta.
+    const folder = (e.target as HTMLElement).closest("li.folder")?.querySelector<HTMLElement>(":scope > button")?.dataset.dir;
+    if (e.dataTransfer?.files.length) void upload(e.dataTransfer.files, folder ?? targetDir);
   });
 
   // ── SyncTeX ──
@@ -459,8 +504,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   try {
     setStatus("Compilando…", "busy");
-    const { files, main } = await listFiles(project);
-    renderFiles(files, main);
+    const { files, main, dirs } = await listFiles(project);
+    renderFiles(files, main, dirs);
     const first = main ?? files.find((f) => TEXT_EXT.test(f.path))?.path;
     const existing = await fetchPdf(project);
     if (existing) await pdf.show(existing);

@@ -269,3 +269,15 @@ input.field:focus { border-color: var(--text); }
 .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--bg-sunken); color: var(--text); }
 .cm-tooltip-autocomplete .cm-completionDetail { font-family: var(--font); font-style: normal; color: var(--muted); margin-left: 10px; }
 .cm-tooltip.cm-completionInfo { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); padding: 8px 10px; max-width: 320px; white-space: pre-wrap; font-size: 12.5px; }
+
+/* ───────── Carpeta destino ───────── */
+.target-bar {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 4px 6px 4px 8px;
+  border-radius: 8px; background: var(--bg-sunken); color: var(--text); font-size: 12px;
+}
+.target-bar[hidden] { display: none; }
+.target-bar svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.target-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.target-bar button { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 4px; }
+.target-bar button:hover { background: var(--bg-hover); color: var(--text); }
+.file-list li.folder > button.target { background: var(--bg-sunken); color: var(--text); box-shadow: inset 2px 0 0 var(--accent, currentColor); }

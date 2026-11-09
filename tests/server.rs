@@ -153,3 +153,31 @@ async fn rename_and_delete_projects() {
         assert!(r.status().is_client_error(), "{bad}: {}", r.status());
     }
 }
+
+#[tokio::test]
+async fn create_folders() {
+    let (t, app) = app();
+    app.clone().oneshot(req("POST", "/api/projects", H, O, r#"{"name":"tesis"}"#)).await.unwrap();
+    let mk = |p: &str| req("POST", &format!("/api/projects/tesis/folder?path={p}"), H, O, "");
+
+    let r = app.clone().oneshot(mk("figuras/graficas")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(t.path().join("tesis/figuras/graficas").is_dir());
+    // Ya existe → 409; fuera del proyecto, oculta o absoluta → 400.
+    let r = app.clone().oneshot(mk("figuras")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+    for bad in ["..%2Ffuera", "a%2F..%2F..%2Ffuera", ".oculta", "%2Fabs", ""] {
+        let r = app.clone().oneshot(mk(bad)).await.unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert!(!t.path().join("fuera").exists());
+    // Sin Origin no se puede (CSRF).
+    let r = app.clone().oneshot(req("POST", "/api/projects/tesis/folder?path=x", H, None, "")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+
+    // Las carpetas vacías aparecen en el listado.
+    let r = app.clone().oneshot(req("GET", "/api/projects/tesis/files", H, None, "")).await.unwrap();
+    let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["dirs"], serde_json::json!(["figuras", "figuras/graficas"]));
+}

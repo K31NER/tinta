@@ -71,6 +71,7 @@ pub fn project_routes() -> Router<Shared> {
         .route("/api/me", get(me))
         .route("/api/projects/{name}/files", get(list_files))
         .route("/api/projects/{name}/file", get(read_file).put(write_file))
+        .route("/api/projects/{name}/folder", post(create_folder))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
         .route("/api/projects/{name}/symbols", get(project_symbols))
@@ -140,7 +141,22 @@ async fn create_project(State(st): State<Shared>, Json(body): Json<NewProject>) 
 
 async fn list_files(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     let dir = paths::project_dir(&st.root, &name)?;
-    Ok(Json(json!({ "files": projects::list_files(&dir)?, "main": projects::main_file(&dir) })))
+    let (files, dirs) = projects::list_tree(&dir)?;
+    Ok(Json(json!({ "files": files, "dirs": dirs, "main": projects::main_file(&dir) })))
+}
+
+async fn create_folder(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let rel = projects::create_folder(&dir, &q.path).map_err(|e| match e.downcast_ref::<PathError>() {
+        Some(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+        None => ApiError(StatusCode::CONFLICT, e.to_string()),
+    })?;
+    st.collab.hub(&dir).send(json!({ "type": "files_changed" }));
+    Ok(Json(json!({ "path": rel })))
 }
 
 #[derive(Deserialize)]

@@ -82,13 +82,32 @@ pub fn create(root: &Path, name: &str) -> Result<PathBuf> {
 
 /// Lista recursivamente los archivos de un proyecto (sin ocultos ni enlaces simbólicos).
 pub fn list_files(project: &Path) -> Result<Vec<FileEntry>> {
-    let mut out = Vec::new();
-    walk(project, project, &mut out, 0)?;
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(out)
+    Ok(list_tree(project)?.0)
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<FileEntry>, depth: usize) -> Result<()> {
+/// Archivos y carpetas (también las vacías) de un proyecto, rutas relativas con `/`.
+pub fn list_tree(project: &Path) -> Result<(Vec<FileEntry>, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut dirs = Vec::new();
+    walk(project, project, &mut out, &mut dirs, 0)?;
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    dirs.sort();
+    Ok((out, dirs))
+}
+
+/// Crea una carpeta (y sus padres) dentro del proyecto.
+pub fn create_folder(project: &Path, rel: &str) -> Result<String> {
+    let rel = rel.trim().replace('\\', "/");
+    let rel = rel.trim_end_matches('/');
+    let full = paths::resolve_for_write(project, rel)?;
+    if full.exists() {
+        bail!("ya existe «{rel}»");
+    }
+    std::fs::create_dir(&full).with_context(|| format!("no se pudo crear {rel}"))?;
+    Ok(rel.to_string())
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<FileEntry>, dirs: &mut Vec<String>, depth: usize) -> Result<()> {
     if depth > 16 {
         return Ok(());
     }
@@ -103,7 +122,12 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<FileEntry>, depth: usize) -> Resu
         }
         let path = entry.path();
         if ft.is_dir() {
-            walk(root, &path, out, depth + 1)?;
+            if let Some(rel) = paths::to_rel(root, &path) {
+                if paths::validate_rel_path(&rel).is_ok() {
+                    dirs.push(rel);
+                }
+            }
+            walk(root, &path, out, dirs, depth + 1)?;
         } else if ft.is_file() {
             if let Some(rel) = paths::to_rel(root, &path) {
                 if paths::validate_rel_path(&rel).is_ok() {

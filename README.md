@@ -118,8 +118,10 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Ir del código al PDF | **Alt+Enter**, o el botón de la diana encima del PDF |
 | Ir del PDF al código | **doble clic** en el PDF |
 | Ir a un error | clic en el error, en el panel de debajo del PDF |
-| Nuevo archivo o carpeta | botón ➕ del panel *Archivos* (p. ej. `capitulos/intro.tex`) |
-| Subir imágenes | botón ⬆ o arrastrarlas al panel *Archivos* (PNG, JPG, PDF, EPS) |
+| Nueva carpeta | botón de carpeta del panel *Archivos* (p. ej. `figuras`); queda como **destino** |
+| Elegir carpeta destino | clic en una carpeta: lo que crees o subas irá ahí (× para volver a la raíz) |
+| Nuevo archivo | botón ➕ del panel *Archivos* (se crea en la carpeta destino) |
+| Subir imágenes | botón ⬆ o arrastrarlas al panel *Archivos* (PNG, JPG, PDF, EPS); soltarlas **sobre una carpeta** las mete en ella |
 | Citar o referenciar | escribe `\ref{` o `\cite{` y elige de la lista (etiquetas `\label` del proyecto y entradas de los `.bib`) |
 | Moverse por el documento | panel *Esquema*: secciones en orden de lectura (sigue `\input`/`\include`); clic para saltar |
 | Contar palabras | encima del PDF, junto al número de páginas (cuenta el texto del PDF compilado) |

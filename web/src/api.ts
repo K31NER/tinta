@@ -39,7 +39,7 @@ export async function createProject(name: string): Promise<void> {
   }));
 }
 
-export async function listFiles(name: string): Promise<{ files: FileEntry[]; main: string | null }> {
+export async function listFiles(name: string): Promise<{ files: FileEntry[]; dirs: string[]; main: string | null }> {
   return (await check(await fetch(`${p(name)}/files`))).json();
 }
 
@@ -91,6 +91,10 @@ export function fileUrl(name: string, path: string): string {
 /** Crea o sube un archivo. Sin `overwrite`, falla (409) si ya existe. */
 export async function putFile(name: string, path: string, body: BodyInit, overwrite = false): Promise<void> {
   await check(await fetch(`${fileUrl(name, path)}${overwrite ? "&overwrite=true" : ""}`, { method: "PUT", body }));
+}
+
+export async function createFolder(name: string, path: string): Promise<void> {
+  await check(await fetch(`${p(name)}/folder?path=${encodeURIComponent(path)}`, { method: "POST" }));
 }
 
 export interface PdfRect { page: number; x: number; y: number; w: number; h: number }
