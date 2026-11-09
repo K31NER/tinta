@@ -62,7 +62,12 @@ export async function fetchPdf(name: string): Promise<ArrayBuffer | null> {
 }
 
 export interface Me { role: "local" | "remote"; project?: string; name?: string }
-export interface InviteInfo { id: string; project: string; created: number; sessions: number }
+export interface InviteInfo { id: string; project: string; created: number; sessions: number; people: string[] }
+
+/** El invitado le dice al servidor cómo se llama (lo ve quien lo invitó). */
+export async function setMyName(name: string): Promise<void> {
+  await fetch("/api/me/name", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).catch(() => {});
+}
 
 export async function me(): Promise<Me> {
   return (await check(await fetch("/api/me"))).json();

@@ -69,6 +69,7 @@ pub fn local_routes() -> Router<Shared> {
 pub fn project_routes() -> Router<Shared> {
     Router::new()
         .route("/api/me", get(me))
+        .route("/api/me/name", axum::routing::put(set_my_name))
         .route("/api/projects/{name}/files", get(list_files))
         .route("/api/projects/{name}/file", get(read_file).put(write_file).delete(delete_file))
         .route("/api/projects/{name}/folder", post(create_folder))
@@ -89,6 +90,23 @@ async fn me(Extension(access): Extension<Access>) -> Json<serde_json::Value> {
         }
         Access::Remote(s) => Json(json!({ "role": "remote", "project": s.project })),
     }
+}
+
+#[derive(Deserialize)]
+struct NameBody {
+    name: String,
+}
+
+/// El invitado dice cómo se llama (para la lista de «Invitar a colaborar»).
+async fn set_my_name(
+    State(st): State<Shared>,
+    Extension(access): Extension<Access>,
+    Json(body): Json<NameBody>,
+) -> Json<serde_json::Value> {
+    if let Access::Remote(s) = access {
+        st.invites.set_name(&s.key, &body.name);
+    }
+    Json(json!({ "ok": true }))
 }
 
 async fn list_invites(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {

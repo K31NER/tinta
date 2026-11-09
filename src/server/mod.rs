@@ -223,7 +223,7 @@ async fn remote_guard(State(st): State<Shared>, mut req: Request, next: Next) ->
 
 /// Lista blanca de rutas para un invitado del proyecto `project`.
 pub fn remote_path_ok(path: &str, project: &str) -> bool {
-    if path.starts_with("/assets/") || path == "/api/me" {
+    if path.starts_with("/assets/") || path == "/api/me" || path == "/api/me/name" {
         return true;
     }
     for prefix in ["/p/", "/api/projects/", "/ws/doc/", "/ws/events/"] {

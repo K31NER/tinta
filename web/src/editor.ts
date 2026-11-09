@@ -8,7 +8,7 @@ import { tags as t } from "@lezer/highlight";
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
-  compile, createFolder, deleteEntry, fetchPdf, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
+  compile, createFolder, deleteEntry, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
   type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
@@ -71,6 +71,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     if (n) saveUserName(n);
   }
   const me = localUser(who.name);
+  if (role === "remote") void setMyName(me.name);
 
   // ── Estructura ──
   const statusPill = h("span", { class: "status-pill" });
@@ -239,7 +240,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           title: isMe ? `${u.name} (tú) · clic para cambiar tu nombre` : u.name,
           onclick: isMe ? async () => {
             const n = await askText("Tu nombre", { label: "Así te verán los demás.", value: u.name, ok: "Guardar" });
-            if (n) { saveUserName(n); me.name = n; session?.provider.awareness.setLocalStateField("user", me); }
+            if (n) { saveUserName(n); me.name = n; session?.provider.awareness.setLocalStateField("user", me); if (role === "remote") void setMyName(n); }
           } : undefined,
         }, initials);
       }));

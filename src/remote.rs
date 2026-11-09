@@ -42,6 +42,9 @@ pub struct InviteInfo {
     pub project: String,
     pub created: u64,
     pub sessions: usize,
+    /// Nombres que se pusieron los invitados que entraron con este enlace
+    /// (vacío si alguno aún no ha elegido nombre).
+    pub people: Vec<String>,
 }
 
 struct Invite {
@@ -58,6 +61,8 @@ pub struct RemoteSession {
     pub project: String,
     pub dir: PathBuf,
     pub invite_id: String,
+    /// Identifica la sesión (hash de su cookie) para guardar su nombre.
+    pub key: [u8; 32],
     /// Se cancela al revocar la invitación o cerrar el túnel.
     pub cancel: CancellationToken,
 }
@@ -71,6 +76,8 @@ pub struct Invites {
 struct Inner {
     invites: HashMap<[u8; 32], Invite>,
     sessions: HashMap<[u8; 32], RemoteSession>,
+    /// Nombre que se puso cada sesión (solo en memoria).
+    names: HashMap<[u8; 32], String>,
 }
 
 impl Invites {
@@ -93,14 +100,15 @@ impl Invites {
         if inv.cancel.is_cancelled() {
             return None;
         }
+        let st = random_token();
         let session = RemoteSession {
             project: inv.project.clone(),
             dir: inv.dir.clone(),
             invite_id: inv.id.clone(),
+            key: hash(&st),
             cancel: inv.cancel.child_token(),
         };
-        let st = random_token();
-        inner.sessions.insert(hash(&st), session.clone());
+        inner.sessions.insert(session.key, session.clone());
         Some((st, session))
     }
 
@@ -124,6 +132,16 @@ impl Invites {
                 project: i.project.clone(),
                 created: i.created,
                 sessions: inner.sessions.values().filter(|s| s.invite_id == i.id).count(),
+                people: {
+                    let mut p: Vec<String> = inner
+                        .sessions
+                        .values()
+                        .filter(|s| s.invite_id == i.id)
+                        .map(|s| inner.names.get(&s.key).cloned().unwrap_or_default())
+                        .collect();
+                    p.sort();
+                    p
+                },
             })
             .collect();
         v.sort_by_key(|i| i.created);
@@ -138,6 +156,21 @@ impl Invites {
             inv.cancel.cancel();
         }
         inner.sessions.retain(|_, s| s.invite_id != id);
+        let Inner { sessions, names, .. } = &mut *inner;
+        names.retain(|k, _| sessions.contains_key(k));
+        true
+    }
+
+    /// Guarda el nombre que se puso un invitado (se muestra a quien lo invitó).
+    /// Se limpia: sin caracteres de control y como mucho 40 caracteres.
+    pub fn set_name(&self, key: &[u8; 32], name: &str) -> bool {
+        let clean: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+        let clean = clean.trim().to_string();
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.sessions.contains_key(key) {
+            return false;
+        }
+        if clean.is_empty() { inner.names.remove(key); } else { inner.names.insert(*key, clean); }
         true
     }
 
@@ -157,5 +190,6 @@ impl Invites {
         }
         inner.invites.clear();
         inner.sessions.clear();
+        inner.names.clear();
     }
 }

@@ -34,8 +34,14 @@ export function openInviteDialog(project: string): void {
       list.replaceChildren(...(invites.length === 0
         ? [h("li", { class: "muted" }, "Ninguno")]
         : invites.map((i: InviteInfo) => h("li", {},
-            h("span", {}, `Enlace creado a las ${fmt(i.created)}`),
-            h("span", { class: "muted" }, `${i.sessions} ${i.sessions === 1 ? "persona" : "personas"}`),
+            h("div", { class: "invite-info" },
+              h("span", {}, `Enlace creado a las ${fmt(i.created)}`),
+              i.people.length === 0
+                ? h("span", { class: "muted small" }, "Nadie ha entrado todavía")
+                : h("div", { class: "people" }, ...i.people.map((n) =>
+                    h("span", { class: `person${n ? "" : " anon"}`, title: n ? `${n} entró con este enlace` : "Aún no ha escrito su nombre" },
+                      h("span", { class: "person-dot" }), n || "Sin nombre todavía"))),
+            ),
             h("button", { class: "btn small", onclick: async () => { await revokeInvite(i.id); linkBox.replaceChildren(); void refresh(); } }, "Revocar"),
           ))));
     } catch (e) {
@@ -75,7 +81,9 @@ export function openInviteDialog(project: string): void {
     void refresh();
   });
 
-  dlg.addEventListener("close", () => dlg.remove());
+  // Mientras la ventana está abierta, la lista se actualiza sola (quién entra, con qué nombre).
+  const timer = window.setInterval(() => void refresh(), 3000);
+  dlg.addEventListener("close", () => { clearInterval(timer); dlg.remove(); });
   document.body.append(dlg);
   dlg.showModal();
   void refresh();

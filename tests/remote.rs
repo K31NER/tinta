@@ -250,3 +250,30 @@ async fn guests_cannot_import_or_uninstall() {
         assert!(!r.status().is_success(), "{method} {uri}: {}", r.status());
     }
 }
+
+#[tokio::test]
+async fn guest_name_shows_in_invite_list() {
+    let (_t, st, session) = guest_setup().await;
+    let app = server::remote_router(st.clone());
+    let put = |body: &str, origin: bool| {
+        let mut b = Request::builder().method("PUT").uri("/api/me/name").header("host", PUBLIC)
+            .header("cookie", format!("{SESSION_COOKIE}={session}")).header("content-type", "application/json");
+        if origin { b = b.header("origin", format!("https://{PUBLIC}")); }
+        b.body(Body::from(body.to_string())).unwrap()
+    };
+    assert_eq!(st.invites.list(Some("tesis"))[0].people, vec![String::new()]);
+    // Sin Origin (CSRF) no se acepta.
+    let r = app.clone().oneshot(put(r#"{"name":"Mala"}"#, false)).await.unwrap();
+    assert!(!r.status().is_success());
+    let r = app.clone().oneshot(put(r#"{"name":"  Ana\u0007 López  "}"#, true)).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(st.invites.list(Some("tesis"))[0].people, vec!["Ana López".to_string()]);
+    // Nombres largos se recortan a 40 caracteres.
+    app.clone().oneshot(put(&format!(r#"{{"name":"{}"}}"#, "x".repeat(200)), true)).await.unwrap();
+    assert_eq!(st.invites.list(Some("tesis"))[0].people[0].chars().count(), 40);
+    // Sin cookie válida no se guarda nada.
+    let r = app.clone().oneshot(Request::builder().method("PUT").uri("/api/me/name").header("host", PUBLIC)
+        .header("origin", format!("https://{PUBLIC}")).header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"Intruso"}"#)).unwrap()).await.unwrap();
+    assert!(!r.status().is_success());
+}

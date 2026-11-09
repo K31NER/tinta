@@ -317,7 +317,7 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc
 .invite-link .field { flex: 1; font-family: var(--mono); font-size: 12px; }
 .invite-list { list-style: none; margin: 0 0 8px; padding: 0; }
 .invite-list li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); }
-.invite-list li span:first-child { flex: 1; }
+.invite-list li > span:first-child { flex: 1; }
 .modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; font-size: 13px; }
 
 .overlay { position: fixed; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(8px); z-index: 50; padding: 16px; }
@@ -510,3 +510,11 @@ body.presenting .viewer { background: #111; }
 /* Seguir el cursor en el PDF */
 .sync-mark.live { animation: none; background: color-mix(in srgb, var(--accent) 14%, transparent); outline: 1.5px solid color-mix(in srgb, var(--accent) 60%, transparent); transition: top .12s ease, height .12s ease; }
 .preview-bar .btn.on { color: var(--accent); background: var(--accent-soft); }
+
+/* Personas que entraron con cada enlace */
+.invite-list li .invite-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.people { display: flex; flex-wrap: wrap; gap: 6px; }
+.person { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; border-radius: 999px; background: var(--bg-hover); font-size: 12.5px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.person.anon { color: var(--muted); font-weight: 400; font-style: italic; }
+.person.anon .person-dot { background: var(--faint); }
