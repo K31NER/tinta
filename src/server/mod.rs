@@ -54,6 +54,8 @@ pub struct AppState {
     /// `Host` aceptados en el listener local, p. ej. `127.0.0.1:4646`.
     pub local_hosts: Vec<String>,
     pub invites: Invites,
+    /// Ajustes del usuario (nombre, API key y modelos del asistente).
+    pub settings: crate::ai::Store,
     tunnel: tokio::sync::Mutex<Option<Tunnel>>,
     /// Dominio público del túnel (`xxx.trycloudflare.com`), si está abierto.
     public_host: RwLock<Option<String>>,
@@ -69,12 +71,14 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
     std::fs::create_dir_all(&cfg.dir)?;
     let root = paths::canonical(&cfg.dir).map_err(|e| anyhow::anyhow!("{}: {e}", cfg.dir.display()))?;
     let port = cfg.port;
+    let settings_path = crate::ai::default_settings_path(&root);
     Ok(Arc::new(AppState {
         collab: Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check))),
         local_hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         root,
         cfg,
         invites: Invites::default(),
+        settings: crate::ai::Store::new(settings_path),
         tunnel: tokio::sync::Mutex::new(None),
         public_host: RwLock::new(None),
         remote_port: AtomicU16::new(0),

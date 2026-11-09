@@ -182,3 +182,63 @@ export async function saveOrganize(o: Organize): Promise<Organize> {
     method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(o),
   }))).json();
 }
+
+// ── Ajustes y asistente de IA (solo el usuario local) ──
+
+export interface Settings { name: string; has_key: boolean; key_hint: string; models: string[] }
+export interface FreeModel { id: string; name: string; context: number; vision: boolean }
+
+export async function getSettings(): Promise<Settings> {
+  return (await check(await fetch("/api/settings", { cache: "no-store" }))).json();
+}
+
+export async function saveSettings(patch: { name?: string; api_key?: string; models?: string[] }): Promise<Settings> {
+  return (await check(await fetch("/api/settings", {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch),
+  }))).json();
+}
+
+export async function freeModels(): Promise<{ models: FreeModel[]; router: string }> {
+  return (await check(await fetch("/api/ai/models"))).json();
+}
+
+export interface ChatMsg { role: "system" | "user" | "assistant"; content: string }
+export type ChatEvent =
+  | { type: "model"; id: string }
+  | { type: "text"; text: string }
+  | { type: "skip"; id: string; reason: string }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+/** Pide una respuesta al asistente; `onEvent` recibe el texto a medida que llega. */
+export async function aiChat(messages: ChatMsg[], onEvent: (e: ChatEvent) => void, signal?: AbortSignal, maxTokens?: number): Promise<void> {
+  const res = await check(await fetch("/api/ai/chat", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages, max_tokens: maxTokens }), signal,
+  }));
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) onEvent(JSON.parse(line) as ChatEvent);
+    }
+  }
+}
+
+/** Respuesta completa (sin streaming), para las herramientas. Lanza un error si ningún modelo responde. */
+export async function aiAsk(messages: ChatMsg[], signal?: AbortSignal): Promise<{ text: string; model: string }> {
+  let text = "", model = "", error = "";
+  await aiChat(messages, (e) => {
+    if (e.type === "text") text += e.text;
+    else if (e.type === "model") model = e.id;
+    else if (e.type === "error") error = e.message;
+  }, signal);
+  if (!text && error) throw new Error(error);
+  return { text, model };
+}

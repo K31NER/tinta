@@ -21,6 +21,9 @@ notify = "8.2.2"
 open = "5.4.5"
 percent-encoding = "2.3.2"
 regex = "1.13.1"
+# Cliente HTTP para OpenRouter (asistente de IA). TLS del sistema operativo: no
+# añade una librería criptográfica propia.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "json"] }
 rust-embed = "8.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

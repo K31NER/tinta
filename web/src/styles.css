@@ -562,3 +562,29 @@ body.presenting .viewer { background: #111; }
 .star-btn:hover { color: #f5a524; transform: scale(1.06); }
 .project-item.fav .star-btn { color: #f5a524; }
 @media (hover: none) { .star-btn { opacity: 1; } }
+
+/* ───────── Configuración ───────── */
+.settings-modal { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; }
+.settings-sec { margin-top: 18px; }
+.settings-sec .section-label { display: flex; align-items: center; gap: 6px; }
+.settings-sec .row { display: flex; gap: 8px; align-items: center; }
+.settings-sec .row .field { flex: 1; }
+.settings-sec > .field { width: 100%; }
+.field.mono, .mono { font-family: var(--mono); }
+.settings-subhead { display: flex; align-items: center; gap: 8px; margin: 16px 0 4px; font-weight: 600; font-size: 13px; }
+.settings-subhead .spacer { flex: 1; }
+.settings-subhead .field.small { width: 180px; padding: 5px 9px; font-size: 12.5px; }
+.model-list { list-style: none; margin: 6px 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.model-list.avail { max-height: 240px; overflow: auto; }
+.model-list li { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-top: 1px solid var(--border); }
+.model-list li:first-child { border-top: 0; }
+.model-list li.empty { padding: 10px; }
+.model-list .rank { width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; display: grid; place-items: center; flex: none; }
+.model-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.model-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-out.ok { color: var(--ok, #34c759); }
+.test-out.err { color: var(--error); }
+.model-list .icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
+.model-list .icon-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+.model-list .icon-btn:disabled { opacity: .3; cursor: default; }
+.model-list .icon-btn .icon { width: 16px; height: 16px; }

@@ -4,6 +4,7 @@ import {
   type Organize,
 } from "./api";
 import { askConfirm, askText, contextMenu, type MenuItem } from "./ui";
+import { openSettings } from "./settings";
 import { h } from "./dom";
 import { icons } from "./icons";
 
@@ -103,7 +104,8 @@ export async function renderHome(root: HTMLElement): Promise<void> {
 
   footer.prepend(where);
   const main = h("main", { class: "home" },
-    h("header", { class: "home-top" }, h("div", { class: "brand" }, icons.logo(), h("span", {}, "Tinta")), h("span", { class: "spacer" }), importBtn),
+    h("header", { class: "home-top" }, h("div", { class: "brand" }, icons.logo(), h("span", {}, "Tinta")), h("span", { class: "spacer" }), importBtn,
+      h("button", { class: "btn ghost", title: "Configuración: tu nombre y el asistente de IA", "aria-label": "Configuración", onclick: () => void openSettings() }, icons.gear(), "Configuración")),
     h("section", { class: "hero" },
       h("h1", {}, greeting()),
       h("p", { class: "sub" }, "Tus documentos LaTeX, en tu equipo. Escribe, compila y comparte."),

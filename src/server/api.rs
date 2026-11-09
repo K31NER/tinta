@@ -61,6 +61,9 @@ pub fn local_routes() -> Router<Shared> {
         .route("/api/invites/{id}", axum::routing::delete(revoke_invite).patch(set_invite_role))
         .route("/api/app", get(app_info))
         .route("/api/app/uninstall", post(app_uninstall))
+        .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/ai/models", get(ai_models))
+        .route("/api/ai/chat", post(ai_chat))
         .route("/api/tunnel", get(tunnel_status))
         .route("/api/tunnel/start", post(tunnel_start))
         .route("/api/tunnel/stop", post(tunnel_stop))
@@ -84,14 +87,63 @@ pub fn project_routes() -> Router<Shared> {
         .route("/ws/events/{name}", get(ws_events))
 }
 
-async fn me(Extension(access): Extension<Access>) -> Json<serde_json::Value> {
+async fn me(State(st): State<Shared>, Extension(access): Extension<Access>) -> Json<serde_json::Value> {
     match access {
         Access::Local => {
-            let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
+            let saved = st.settings.load().name;
+            let name = if saved.is_empty() {
+                std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default()
+            } else {
+                saved
+            };
             Json(json!({ "role": "local", "name": name }))
         }
         Access::Remote(s) => Json(json!({ "role": "remote", "project": s.project, "access": s.role.get() })),
     }
+}
+
+// ── Ajustes y asistente de IA (solo local) ──
+
+async fn get_settings(State(st): State<Shared>) -> Json<crate::ai::PublicSettings> {
+    Json(st.settings.load().public())
+}
+
+async fn put_settings(
+    State(st): State<Shared>,
+    Json(patch): Json<crate::ai::SettingsPatch>,
+) -> ApiResult<Json<crate::ai::PublicSettings>> {
+    let st2 = st.clone();
+    let s = tokio::task::spawn_blocking(move || st2.settings.update(patch))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(s.public()))
+}
+
+async fn ai_models() -> ApiResult<Json<serde_json::Value>> {
+    let models = crate::ai::free_models().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(json!({ "models": models, "router": crate::ai::FREE_ROUTER })))
+}
+
+/// Respuesta del asistente en streaming: una línea JSON por evento.
+async fn ai_chat(State(st): State<Shared>, Json(req): Json<crate::ai::ChatRequest>) -> Response {
+    let settings = st.settings.load();
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::ai::ChatEvent>(64);
+    tokio::spawn(crate::ai::chat(settings, req, tx));
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        let ev = rx.recv().await?;
+        let mut line = serde_json::to_vec(&ev).unwrap_or_default();
+        line.push(b'\n');
+        Some((Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(line)), rx))
+    });
+    (
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
 }
 
 // ── Favoritos y grupos de la portada (solo local) ──
