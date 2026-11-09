@@ -1,0 +1,89 @@
+:root {
+  --bg: #f7f5f0;
+  --panel: #ffffff;
+  --text: #1d1b16;
+  --muted: #6b665c;
+  --border: #e2ddd2;
+  --accent: #2b4c7e;
+  --accent-fg: #ffffff;
+  --error: #b3261e;
+  --warning: #8a5a00;
+  --ok: #2e7d32;
+  --pdf-bg: #e9e6df;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17161a;
+    --panel: #201f24;
+    --text: #ebe8e1;
+    --muted: #9b968c;
+    --border: #34323a;
+    --accent: #8fb0e6;
+    --accent-fg: #101014;
+    --error: #ff8a80;
+    --warning: #ffcc66;
+    --ok: #81c784;
+    --pdf-bg: #2a2930;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+#app { height: 100%; }
+button, input, select {
+  font: inherit; color: inherit; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px;
+}
+button { cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+a { color: var(--accent); }
+
+/* Lista de proyectos */
+.home { max-width: 720px; margin: 0 auto; padding: 48px 16px; }
+.home h1 { font-family: Georgia, "Times New Roman", serif; font-size: 2.4rem; margin: 0 0 4px; }
+.home .sub { color: var(--muted); margin: 0 0 32px; }
+.new-project { display: flex; gap: 8px; margin-bottom: 24px; }
+.new-project input { flex: 1; min-width: 0; }
+.project-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.project-list li + li { border-top: 1px solid var(--border); }
+.project-list a { display: flex; justify-content: space-between; gap: 12px; padding: 14px 16px; text-decoration: none; color: var(--text); }
+.project-list a:hover { background: var(--bg); }
+.project-list .date { color: var(--muted); font-size: .9em; white-space: nowrap; }
+.empty { color: var(--muted); padding: 16px; }
+.error-msg { color: var(--error); margin: 8px 0; }
+
+/* Editor */
+.editor-page { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+.topbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+.topbar .title { font-weight: 600; }
+.topbar .spacer { flex: 1; }
+.status { color: var(--muted); font-size: .9em; }
+.status.ok { color: var(--ok); }
+.status.err { color: var(--error); }
+.split { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+.pane-editor { min-width: 0; min-height: 0; border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+.pane-editor .cm-editor { flex: 1; min-height: 0; height: 100%; }
+.pane-editor .cm-scroller { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; font-size: 14px; }
+.pane-preview { min-width: 0; min-height: 0; display: grid; grid-template-rows: 1fr auto; }
+.pdf-scroll { overflow: auto; background: var(--pdf-bg); padding: 16px; min-height: 0; }
+.pdf-scroll canvas { display: block; margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0,0,0,.25); background: #fff; }
+.pdf-empty { color: var(--muted); text-align: center; margin-top: 40px; }
+.problems { max-height: 35vh; overflow: auto; border-top: 1px solid var(--border); background: var(--panel); font-size: .9em; }
+.problems:empty { display: none; }
+.problems h3 { margin: 0; padding: 8px 12px; font-size: .95em; border-bottom: 1px solid var(--border); }
+.problems ul { list-style: none; margin: 0; padding: 0; }
+.problems li { padding: 6px 12px; cursor: pointer; display: flex; gap: 8px; }
+.problems li:hover { background: var(--bg); }
+.problems .sev-error { color: var(--error); font-weight: 600; }
+.problems .sev-warning { color: var(--warning); font-weight: 600; }
+.problems .loc { color: var(--muted); white-space: nowrap; }
+.problems details { padding: 6px 12px; }
+.problems pre { white-space: pre-wrap; font-size: .85em; max-height: 200px; overflow: auto; }
+
+@media (max-width: 800px) {
+  .split { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .pane-editor { border-right: 0; border-bottom: 1px solid var(--border); }
+}
