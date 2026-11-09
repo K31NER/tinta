@@ -20,6 +20,7 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 
+use crate::collab::Collab;
 use crate::compile::Compiler;
 use crate::config::Config;
 use crate::paths;
@@ -28,7 +29,7 @@ pub struct AppState {
     pub cfg: Config,
     /// Raíz de proyectos, canonicalizada.
     pub root: PathBuf,
-    pub compiler: Compiler,
+    pub collab: Arc<Collab>,
     /// Orígenes locales aceptados, p. ej. `http://127.0.0.1:4646`.
     pub local_hosts: Vec<String>,
 }
@@ -40,7 +41,10 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
     let root = paths::canonical(&cfg.dir).map_err(|e| anyhow::anyhow!("{}: {e}", cfg.dir.display()))?;
     let port = cfg.port;
     Ok(Arc::new(AppState {
-        compiler: Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check),
+        collab: Collab::new(Arc::new(Compiler::new(
+            Duration::from_secs(cfg.compile_timeout_secs),
+            cfg.tex_check,
+        ))),
         local_hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         root,
         cfg,
@@ -97,11 +101,18 @@ pub async fn run(cfg: Config, open_browser: bool) -> Result<()> {
             eprintln!("No se pudo abrir el navegador ({e}); abre {url} a mano.");
         }
     }
+    let collab = state.collab.clone();
     axum::serve(listener, local_router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
             println!("\nCerrando Tinta…");
         })
         .await?;
+    // Guardar lo que quede pendiente en las salas abiertas.
+    for room in collab.rooms() {
+        if let Err(e) = room.save() {
+            eprintln!("No se pudo guardar {}: {e}", room.path.display());
+        }
+    }
     Ok(())
 }

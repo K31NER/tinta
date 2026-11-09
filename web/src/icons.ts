@@ -1,0 +1,22 @@
+// Iconos SVG en línea (sin dependencias externas).
+const svg = (body: string, cls = "icon") => {
+  const t = document.createElement("template");
+  t.innerHTML = `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  return t.content.firstElementChild as SVGElement;
+};
+
+export const icons = {
+  logo: () => {
+    const t = document.createElement("template");
+    t.innerHTML = `<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c5 8 9 12 9 17a9 9 0 0 1-18 0c0-5 4-9 9-17z" fill="currentColor"/></svg>`;
+    return t.content.firstElementChild as SVGElement;
+  },
+  file: (cls?: string) => svg(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>`, cls),
+  image: () => svg(`<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>`),
+  play: () => svg(`<path d="m7 4 13 8-13 8z"/>`),
+  download: () => svg(`<path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/>`),
+  plus: () => svg(`<path d="M12 5v14M5 12h14"/>`),
+  back: () => svg(`<path d="m15 18-6-6 6-6"/>`),
+  zoomIn: () => svg(`<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>`),
+  zoomOut: () => svg(`<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6"/>`),
+};

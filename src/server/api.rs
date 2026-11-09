@@ -1,6 +1,7 @@
 //! API JSON.
 
 use axum::body::Bytes;
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -10,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::Shared;
+use crate::collab;
 use crate::compile::{self, CompileResult};
 use crate::paths::{self, PathError};
 use crate::projects;
@@ -54,6 +56,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/projects/{name}/file", get(read_file).put(write_file))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
+        .route("/ws/doc/{name}/{*path}", get(ws_doc))
+        .route("/ws/events/{name}", get(ws_events))
 }
 
 async fn list_projects(State(st): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
@@ -113,7 +117,51 @@ async fn write_file(
 
 async fn compile_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<CompileResult>> {
     let dir = paths::project_dir(&st.root, &name)?;
-    Ok(Json(st.compiler.compile(&dir).await))
+    let hub = st.collab.hub(&dir);
+    // Guardar antes lo que haya pendiente en las salas abiertas del proyecto.
+    for room in st.collab.rooms().into_iter().filter(|r| r.project == dir) {
+        let _ = tokio::task::spawn_blocking(move || room.save()).await;
+    }
+    hub.send(json!({ "type": "compiling" }));
+    let r = st.collab.compiler().compile(&dir).await;
+    hub.publish_result(&r);
+    Ok(Json(r))
+}
+
+async fn ws_doc(
+    State(st): State<Shared>,
+    Path((name, path)): Path<(String, String)>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    if !collab::is_text_file(&path) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "solo se pueden editar archivos de texto".into()));
+    }
+    let full = paths::resolve_existing(&dir, &path)?;
+    let len = std::fs::metadata(&full)?.len();
+    if len as usize > st.cfg.max_upload_bytes {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "archivo demasiado grande".into()));
+    }
+    let collab = st.collab.clone();
+    let room = collab.join(&dir, &path, &full).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(ws
+        .max_message_size(st.cfg.max_upload_bytes * 2)
+        .on_failed_upgrade({
+            let collab = collab.clone();
+            let room = room.clone();
+            move |_| collab.leave(&room)
+        })
+        .on_upgrade(move |socket| collab::ws::serve_doc(collab, room, socket)))
+}
+
+async fn ws_events(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let hub = st.collab.hub(&dir);
+    Ok(ws.max_message_size(64 * 1024).on_upgrade(move |socket| collab::ws::serve_events(hub, socket)))
 }
 
 async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Response> {

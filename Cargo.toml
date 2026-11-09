@@ -9,6 +9,7 @@ axum = { version = "0.8.9", features = ["ws", "multipart"] }
 clap = { version = "4.6.7", features = ["derive"] }
 directories = "6.0.0"
 dunce = "1.0.5"
+futures-util = "0.3.34"
 mime_guess = "2.0.5"
 open = "5.4.5"
 regex = "1.13.1"
@@ -21,7 +22,11 @@ toml = "1.2.1"
 tower-http = { version = "0.7.1", features = ["fs", "trace"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+yrs = { version = "0.28.1", features = ["sync"] }
 
 [dev-dependencies]
+futures-util = "0.3.34"
+serde_json = "1.0.154"
 tempfile = "3.27.0"
+tokio-tungstenite = "0.30.0"
 tower = { version = "0.5.3", features = ["util"] }

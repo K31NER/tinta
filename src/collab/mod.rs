@@ -1,0 +1,170 @@
+//! Colaboración en tiempo real: salas `yrs` por archivo y eventos por proyecto
+//! (estado de compilación), ambos sobre WebSocket.
+
+pub mod room;
+pub mod ws;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::sync::{Notify, broadcast};
+
+use crate::compile::{CompileResult, Compiler};
+pub use room::Room;
+
+/// Extensiones que se pueden editar colaborativamente.
+pub const TEXT_EXT: &[&str] = &["tex", "bib", "sty", "cls", "txt", "md", "bbx", "cbx", "def", "cfg"];
+
+pub fn is_text_file(rel: &str) -> bool {
+    rel.rsplit_once('.')
+        .is_some_and(|(_, e)| TEXT_EXT.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+const COMPILE_DEBOUNCE: Duration = Duration::from_millis(600);
+
+/// Estado compartido de un proyecto: canal de eventos y compilación automática.
+pub struct ProjectHub {
+    pub dir: PathBuf,
+    pub events: broadcast::Sender<String>,
+    pub compile_requested: Notify,
+    pub last_result: Mutex<Option<CompileResult>>,
+}
+
+impl ProjectHub {
+    pub fn send(&self, value: serde_json::Value) {
+        let _ = self.events.send(value.to_string());
+    }
+
+    pub fn publish_result(&self, r: &CompileResult) {
+        *self.last_result.lock().unwrap() = Some(r.clone());
+        self.send(json!({ "type": "compiled", "result": r }));
+    }
+}
+
+pub struct Collab {
+    rooms: Mutex<HashMap<(PathBuf, String), Arc<Room>>>,
+    hubs: Mutex<HashMap<PathBuf, Arc<ProjectHub>>>,
+    compiler: Arc<Compiler>,
+}
+
+impl Collab {
+    pub fn new(compiler: Arc<Compiler>) -> Arc<Self> {
+        Arc::new(Self { rooms: Mutex::default(), hubs: Mutex::default(), compiler })
+    }
+
+    pub fn compiler(&self) -> &Arc<Compiler> {
+        &self.compiler
+    }
+
+    /// Devuelve (o crea) el hub del proyecto. Al crearlo arranca su bucle de
+    /// compilación automática, que termina cuando el hub deja de usarse.
+    pub fn hub(self: &Arc<Self>, dir: &Path) -> Arc<ProjectHub> {
+        let mut hubs = self.hubs.lock().unwrap();
+        if let Some(h) = hubs.get(dir) {
+            return h.clone();
+        }
+        let (events, _) = broadcast::channel(64);
+        let hub = Arc::new(ProjectHub {
+            dir: dir.to_path_buf(),
+            events,
+            compile_requested: Notify::new(),
+            last_result: Mutex::new(None),
+        });
+        hubs.insert(dir.to_path_buf(), hub.clone());
+        tokio::spawn(compile_loop(Arc::downgrade(&hub), self.compiler.clone()));
+        hub
+    }
+
+    /// Salas abiertas (para el vigilante de disco).
+    pub fn rooms(&self) -> Vec<Arc<Room>> {
+        self.rooms.lock().unwrap().values().cloned().collect()
+    }
+
+    pub fn room_if_open(&self, dir: &Path, rel: &str) -> Option<Arc<Room>> {
+        self.rooms.lock().unwrap().get(&(dir.to_path_buf(), rel.to_string())).cloned()
+    }
+
+    /// Abre (o reutiliza) la sala de un archivo y registra una conexión.
+    pub fn join(self: &Arc<Self>, dir: &Path, rel: &str, path: &Path) -> std::io::Result<Arc<Room>> {
+        let key = (dir.to_path_buf(), rel.to_string());
+        let mut rooms = self.rooms.lock().unwrap();
+        if let Some(r) = rooms.get(&key) {
+            r.add_conn();
+            return Ok(r.clone());
+        }
+        let room = Room::open(dir, rel, path)?;
+        room.add_conn();
+        rooms.insert(key, room.clone());
+        drop(rooms);
+        tokio::spawn(save_loop(Arc::downgrade(&room), self.hub(dir)));
+        Ok(room)
+    }
+
+    /// Una conexión se va. Si era la última, guarda y cierra la sala.
+    pub fn leave(&self, room: &Arc<Room>) {
+        if room.remove_conn() == 0 {
+            let key = (room.project.clone(), room.rel.clone());
+            let mut rooms = self.rooms.lock().unwrap();
+            if room.conns.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                rooms.remove(&key);
+                drop(rooms);
+                if let Err(e) = room.save() {
+                    tracing::error!("no se pudo guardar {}: {e}", room.path.display());
+                }
+                room.changed.notify_one(); // despierta el bucle de guardado para que termine
+            }
+        }
+    }
+}
+
+/// Guarda la sala en disco con debounce y pide compilar el proyecto.
+async fn save_loop(room: Weak<Room>, hub: Arc<ProjectHub>) {
+    loop {
+        let Some(changed) = room.upgrade().map(|r| r.changed.clone()) else { return };
+        changed.notified().await;
+        // Debounce: esperar a que dejen de llegar cambios.
+        loop {
+            match tokio::time::timeout(room::SAVE_DEBOUNCE, changed.notified()).await {
+                Ok(()) => continue,
+                Err(_) => break,
+            }
+        }
+        let Some(r) = room.upgrade() else { return };
+        let closed = r.conns.load(std::sync::atomic::Ordering::SeqCst) == 0;
+        let r2 = r.clone();
+        match tokio::task::spawn_blocking(move || r2.save()).await {
+            Ok(Ok(true)) => {
+                hub.send(json!({ "type": "saved", "path": r.rel }));
+                hub.compile_requested.notify_one();
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(e)) => {
+                tracing::error!("no se pudo guardar {}: {e}", r.path.display());
+                hub.send(json!({ "type": "error", "message": format!("No se pudo guardar {}: {e}", r.rel) }));
+            }
+            Err(e) => tracing::error!("{e}"),
+        }
+        if closed {
+            return;
+        }
+    }
+}
+
+/// Compila cuando se pide, agrupando peticiones seguidas.
+async fn compile_loop(hub: Weak<ProjectHub>, compiler: Arc<Compiler>) {
+    loop {
+        let Some(h) = hub.upgrade() else { return };
+        // Esperar una petición sin mantener el hub vivo para siempre.
+        let notified = tokio::time::timeout(Duration::from_secs(30), h.compile_requested.notified());
+        if notified.await.is_err() {
+            continue;
+        }
+        tokio::time::sleep(COMPILE_DEBOUNCE).await;
+        h.send(json!({ "type": "compiling" }));
+        let r = compiler.compile(&h.dir).await;
+        h.publish_result(&r);
+    }
+}
