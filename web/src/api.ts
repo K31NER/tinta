@@ -83,3 +83,23 @@ export async function revokeInvite(id: string): Promise<void> {
 export async function stopTunnel(): Promise<void> {
   await check(await fetch("/api/tunnel/stop", { method: "POST" }));
 }
+
+export function fileUrl(name: string, path: string): string {
+  return `${p(name)}/file?path=${encodeURIComponent(path)}`;
+}
+
+/** Crea o sube un archivo. Sin `overwrite`, falla (409) si ya existe. */
+export async function putFile(name: string, path: string, body: BodyInit, overwrite = false): Promise<void> {
+  await check(await fetch(`${fileUrl(name, path)}${overwrite ? "&overwrite=true" : ""}`, { method: "PUT", body }));
+}
+
+export interface PdfRect { page: number; x: number; y: number; w: number; h: number }
+export interface SourcePos { file: string; line: number }
+
+export async function synctexView(name: string, file: string, line: number): Promise<PdfRect> {
+  return (await check(await fetch(`${p(name)}/synctex/view?file=${encodeURIComponent(file)}&line=${line}`))).json();
+}
+
+export async function synctexEdit(name: string, page: number, x: number, y: number): Promise<SourcePos> {
+  return (await check(await fetch(`${p(name)}/synctex/edit?page=${page}&x=${x.toFixed(2)}&y=${y.toFixed(2)}`))).json();
+}

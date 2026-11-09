@@ -8,7 +8,10 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { tags as t } from "@lezer/highlight";
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
-import { compile, fetchPdf, listFiles, me as whoAmI, type CompileResult, type Diagnostic, type FileEntry } from "./api";
+import {
+  compile, fetchPdf, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
+  type CompileResult, type FileEntry,
+} from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
 import { openInviteDialog } from "./invite";
 import { h } from "./dom";
@@ -45,6 +48,16 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const presence = h("div", { class: "presence" });
   const compileBtn = h("button", { class: "btn primary", title: "Compilar (Ctrl+S)" }, icons.play(), "Compilar");
   const fileList = h("ul", { class: "file-list" });
+  const uploadInput = h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,application/pdf,.eps", hidden: true });
+  const sidebar = h("aside", { class: "sidebar" },
+    h("div", { class: "sidebar-head" },
+      h("p", { class: "section-label" }, "Archivos"),
+      h("button", { class: "btn ghost", title: "Nuevo archivo", onclick: () => void newFile() }, icons.newFile()),
+      h("button", { class: "btn ghost", title: "Subir imágenes", onclick: () => uploadInput.click() }, icons.upload()),
+    ),
+    fileList, uploadInput,
+    h("p", { class: "sidebar-hint" }, "Arrastra aquí imágenes para subirlas."),
+  );
   const editorHost = h("div", { class: "pane-editor" }, h("div", { class: "loading" }, "Cargando…"));
   const problems = h("div", { class: "problems" });
   const pages = h("span", {}, "");
@@ -70,7 +83,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       compileBtn,
     ),
     h("div", { class: "panes" },
-      h("aside", { class: "sidebar" }, h("p", { class: "section-label" }, "Archivos"), fileList),
+      sidebar,
       editorHost,
       h("section", { class: "pane-preview" },
         h("div", { class: "preview-bar" },
@@ -78,7 +91,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           h("span", { class: "spacer" }),
           h("button", { class: "btn ghost", title: "Alejar", onclick: () => pdf.setZoom(-0.1) }, icons.zoomOut()),
           h("button", { class: "btn ghost", title: "Acercar", onclick: () => pdf.setZoom(0.1) }, icons.zoomIn()),
-          h("a", { class: "btn ghost", href: pdfUrl, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download()),
+          h("button", { class: "btn ghost", title: "Ver en el PDF la línea del cursor (Alt+Enter)", onclick: () => void syncToPdf() }, icons.locate()),
+          h("a", { class: "btn ghost", href: `${pdfUrl}?download=true`, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download()),
         ),
         pdf.el, problems,
       ),
@@ -121,8 +135,10 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const openFile = async (path: string) => {
     if (path === currentPath) return;
     session?.destroy();
+    session = null;
     currentPath = path;
-    for (const b of fileList.querySelectorAll("button")) b.classList.toggle("active", b.dataset.path === path);
+    markActive();
+    if (!TEXT_EXT.test(path)) { showImage(path); return; }
     editorHost.replaceChildren(h("div", { class: "loading" }, "Conectando…"));
     const s = openDoc(project, path, me);
     session = s;
@@ -142,7 +158,10 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         dark() ? oneDark : syntaxHighlighting(lightHighlight),
         EditorView.lineWrapping,
         yCollab(s.text, s.provider.awareness, { undoManager }),
-        keymap.of([{ key: "Mod-s", preventDefault: true, run: () => { void compileNow(); return true; } }]),
+        keymap.of([
+          { key: "Mod-s", preventDefault: true, run: () => { void compileNow(); return true; } },
+          { key: "Alt-Enter", preventDefault: true, run: () => { void syncToPdf(); return true; } },
+        ]),
       ],
     }));
     editorHost.replaceChildren(view.dom);
@@ -197,9 +216,9 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     problems.replaceChildren(...parts);
   };
 
-  const jumpTo = async (d: Diagnostic) => {
+  const jumpTo = async (d: { file: string | null; line: number | null }) => {
     if (d.file && d.file !== currentPath && TEXT_EXT.test(d.file)) await openFile(d.file);
-    if (d.line) {
+    if (d.line && session) {
       const line = view.state.doc.line(Math.min(Math.max(1, d.line), view.state.doc.lines));
       view.dispatch({ selection: { anchor: line.from }, scrollIntoView: true });
       view.focus();
@@ -241,25 +260,146 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     try {
       const { files, main } = await listFiles(project);
       renderFiles(files, main);
-      for (const b of fileList.querySelectorAll("button")) b.classList.toggle("active", b.dataset.path === currentPath);
     } catch { /* se reintenta en el próximo evento */ }
   };
 
-  // ── Archivos ──
+  // ── Archivos: árbol de carpetas ──
+  interface Dir { dirs: Map<string, Dir>; files: string[] }
+  const closed = new Set<string>();
+  let knownFiles = new Set<string>();
+
+  const markActive = () => {
+    for (const b of fileList.querySelectorAll<HTMLElement>("button[data-path]")) b.classList.toggle("active", b.dataset.path === currentPath);
+  };
+
   const renderFiles = (files: FileEntry[], main: string | null) => {
-    fileList.replaceChildren(...files
-      .filter((f) => TEXT_EXT.test(f.path) || IMG_EXT.test(f.path))
-      .map((f) => {
-        const editable = TEXT_EXT.test(f.path);
-        const b = h("button", {
-          "data-path": f.path,
-          disabled: !editable,
-          title: f.path,
-          onclick: editable ? () => void openFile(f.path) : undefined,
-        }, editable ? icons.file() : icons.image(), h("span", {}, f.path));
-        if (f.path === main) b.append(h("span", { class: "main-badge" }, "main"));
+    const shown = files.filter((f) => TEXT_EXT.test(f.path) || IMG_EXT.test(f.path)).map((f) => f.path);
+    knownFiles = new Set(shown);
+    const tree: Dir = { dirs: new Map(), files: [] };
+    for (const path of shown) {
+      const parts = path.split("/");
+      let d = tree;
+      for (const seg of parts.slice(0, -1)) {
+        if (!d.dirs.has(seg)) d.dirs.set(seg, { dirs: new Map(), files: [] });
+        d = d.dirs.get(seg)!;
+      }
+      d.files.push(path);
+    }
+    const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+    const build = (d: Dir, prefix: string): HTMLElement[] => [
+      ...[...d.dirs.keys()].sort(byName).map((name) => {
+        const key = prefix + name;
+        const li = h("li", { class: `folder${closed.has(key) ? " closed" : ""}` });
+        li.append(
+          h("button", {
+            title: key,
+            onclick: () => { li.classList.toggle("closed"); if (closed.has(key)) closed.delete(key); else closed.add(key); },
+          }, icons.chevron(), icons.folder(), h("span", {}, name)),
+          h("ul", {}, ...build(d.dirs.get(name)!, `${key}/`)),
+        );
+        return li;
+      }),
+      ...d.files.sort((a, b) => (a === main ? -1 : b === main ? 1 : byName(a, b))).map((path) => {
+        const b = h("button", { "data-path": path, title: path, onclick: () => void openFile(path) },
+          TEXT_EXT.test(path) ? icons.file() : icons.image(), h("span", {}, path.slice(prefix.length)));
+        if (path === main) b.append(h("span", { class: "main-badge" }, "main"));
         return h("li", {}, b);
-      }));
+      }),
+    ];
+    fileList.replaceChildren(...build(tree, ""));
+    markActive();
+  };
+
+  // ── Visor de imágenes ──
+  const BROWSER_IMG = /\.(png|jpe?g|gif|svg)$/i;
+  const showImage = (path: string) => {
+    const snippet = `\\includegraphics[width=\\linewidth]{${path}}`;
+    const copy = h("button", { class: "btn" }, "Copiar");
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(snippet); copy.textContent = "¡Copiado!"; } catch { copy.textContent = "Selecciona y copia"; }
+      setTimeout(() => (copy.textContent = "Copiar"), 1500);
+    });
+    editorHost.replaceChildren(h("div", { class: "image-view" },
+      BROWSER_IMG.test(path)
+        ? h("img", { src: `${fileUrl(project, path)}&v=${Date.now()}`, alt: path })
+        : h("p", { class: "muted" }, "Vista previa no disponible para este formato (sí funciona al compilar)."),
+      h("p", { class: "muted" }, path),
+      h("div", { class: "snippet" }, h("code", {}, snippet), copy),
+      h("p", { class: "muted small" }, "Pega esta línea donde quieras la imagen (necesita \\usepackage{graphicx})."),
+    ));
+  };
+
+  // ── Crear y subir archivos ──
+  const safeName = (name: string) => name.normalize("NFC").trim()
+    .replace(/[\s/\\:*?"<>|%~#{}$^&]+/g, "-").replace(/^[.-]+/, "").replace(/-+/g, "-") || "archivo";
+
+  const newFile = async () => {
+    let name = prompt("Nombre del archivo nuevo (puede incluir carpetas, p. ej. capitulos/intro.tex):", "capitulo.tex")?.trim();
+    if (!name) return;
+    name = name.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!/\.[a-z]+$/i.test(name)) name += ".tex";
+    try {
+      await putFile(project, name, name.endsWith(".tex") ? "% " + name + "\n" : "");
+      await refreshFiles();
+      await openFile(name);
+      setStatus(`Creado ${name} · inclúyelo con \\input{${name.replace(/\.tex$/, "")}}`, "ok");
+    } catch (e) {
+      setStatus((e as Error).message, "err");
+    }
+  };
+
+  const upload = async (list: FileList | File[]) => {
+    let last = "";
+    for (const file of Array.from(list)) {
+      if (!IMG_EXT.test(file.name) || /\.svg$/i.test(file.name)) {
+        setStatus(`${file.name}: solo imágenes PNG, JPG, PDF o EPS`, "err");
+        continue;
+      }
+      const name = safeName(file.name);
+      const exists = knownFiles.has(name);
+      if (exists && !confirm(`Ya existe «${name}». ¿Reemplazarlo?`)) continue;
+      setStatus(`Subiendo ${name}…`, "busy");
+      try {
+        await putFile(project, name, file, exists);
+        last = name;
+      } catch (e) {
+        setStatus(`${name}: ${(e as Error).message}`, "err");
+        return;
+      }
+    }
+    if (!last) return;
+    await refreshFiles();
+    currentPath = "";
+    await openFile(last);
+    setStatus(`Subido ${last}`, "ok");
+  };
+
+  uploadInput.addEventListener("change", () => { if (uploadInput.files) void upload(uploadInput.files); uploadInput.value = ""; });
+  sidebar.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); sidebar.classList.add("drop"); } });
+  sidebar.addEventListener("dragleave", (e) => { if (!sidebar.contains(e.relatedTarget as Node)) sidebar.classList.remove("drop"); });
+  sidebar.addEventListener("drop", (e) => {
+    e.preventDefault();
+    sidebar.classList.remove("drop");
+    if (e.dataTransfer?.files.length) void upload(e.dataTransfer.files);
+  });
+
+  // ── SyncTeX ──
+  const syncToPdf = async () => {
+    if (!session || !TEXT_EXT.test(currentPath)) return;
+    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    try {
+      pdf.highlight(await synctexView(project, currentPath, line));
+    } catch (e) {
+      setStatus((e as Error).message, "err");
+    }
+  };
+
+  pdf.onSyncClick = async (page, x, y) => {
+    try {
+      await jumpTo(await synctexEdit(project, page, x, y));
+    } catch (e) {
+      setStatus((e as Error).message, "err");
+    }
   };
 
   try {

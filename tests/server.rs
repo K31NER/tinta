@@ -81,6 +81,16 @@ async fn create_read_write_and_traversal() {
     let r = app.clone().oneshot(req("PUT", "/api/projects/tesis/file?path=cap/a.tex", H, O, "hola")).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(std::fs::read_to_string(t.path().join("tesis/cap/a.tex")).unwrap(), "hola");
+    // No pisa un archivo existente salvo que se pida explícitamente.
+    let r = app.clone().oneshot(req("PUT", "/api/projects/tesis/file?path=cap/a.tex", H, O, "otro")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+    assert_eq!(std::fs::read_to_string(t.path().join("tesis/cap/a.tex")).unwrap(), "hola");
+    let r = app.clone().oneshot(req("PUT", "/api/projects/tesis/file?path=cap/a.tex&overwrite=true", H, O, "otro")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(std::fs::read_to_string(t.path().join("tesis/cap/a.tex")).unwrap(), "otro");
+    // Ni sobre una carpeta.
+    let r = app.clone().oneshot(req("PUT", "/api/projects/tesis/file?path=cap&overwrite=true", H, O, "x")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::CONFLICT);
 
     // Límite de tamaño (1024 bytes en esta configuración).
     let big = "x".repeat(4096);

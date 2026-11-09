@@ -143,7 +143,10 @@ input.field:focus { border-color: var(--text); }
 .preview-bar .spacer { flex: 1; }
 .preview-bar .btn { height: 28px; padding: 0 10px; }
 .pdf-scroll { overflow: auto; padding: 24px; min-height: 0; }
-.pdf-scroll canvas { display: block; margin: 0 auto 20px; box-shadow: var(--shadow); background: #fff; border-radius: 2px; }
+.pdf-page { position: relative; margin: 0 auto 20px; box-shadow: var(--shadow); background: #fff; border-radius: 2px; cursor: text; }
+.pdf-page canvas { display: block; width: 100%; height: 100%; border-radius: 2px; }
+.sync-mark { position: absolute; pointer-events: none; border-radius: 4px; background: color-mix(in srgb, var(--accent, #2f6feb) 22%, transparent); outline: 2px solid color-mix(in srgb, var(--accent, #2f6feb) 70%, transparent); animation: sync-fade 2.2s ease-out forwards; }
+@keyframes sync-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 .pdf-empty { color: var(--muted); text-align: center; margin-top: 64px; }
 
 .problems { max-height: 38vh; overflow: auto; border-top: 1px solid var(--border); background: var(--bg); font-size: 13px; }
@@ -197,3 +200,23 @@ input.field:focus { border-color: var(--text); }
 .overlay { position: fixed; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(3px); z-index: 50; padding: 16px; }
 .overlay .card { max-width: 420px; text-align: center; background: var(--bg); border: 1px solid var(--border); border-radius: 16px; padding: 24px; box-shadow: var(--shadow); }
 .overlay h2 { margin: 0 0 8px; font-size: 18px; }
+
+/* ───────── Árbol de archivos ───────── */
+.sidebar-head { display: flex; align-items: center; gap: 2px; padding-right: 2px; }
+.sidebar-head .section-label { flex: 1; }
+.sidebar-head .btn.ghost { padding: 4px; border-radius: 6px; }
+.sidebar-head .btn.ghost .icon { width: 15px; height: 15px; }
+.file-list ul { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 1px solid var(--border); margin-left: 15px; }
+.file-list .folder > button { color: var(--muted); font-weight: 500; }
+.file-list .folder > button .chev { transition: transform .15s; width: 14px; height: 14px; flex: none; }
+.file-list .folder.closed > button .chev { transform: rotate(-90deg); }
+.file-list .folder.closed > ul { display: none; }
+.sidebar.drop { outline: 2px dashed var(--accent, #2f6feb); outline-offset: -6px; background: var(--bg-hover); }
+.sidebar-hint { font-size: 11.5px; color: var(--faint); padding: 10px 8px 0; line-height: 1.4; }
+
+/* ───────── Visor de imágenes ───────── */
+.image-view { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 32px 24px; background: var(--bg-soft); }
+.image-view img { max-width: 100%; max-height: 60vh; object-fit: contain; background: #fff; box-shadow: var(--shadow); border-radius: 4px; }
+.image-view .snippet { display: flex; gap: 8px; align-items: center; max-width: 100%; }
+.image-view code { font-family: var(--mono); font-size: 12.5px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; overflow: auto; white-space: nowrap; }
+.image-view .muted { margin: 0; }

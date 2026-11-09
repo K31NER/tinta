@@ -69,6 +69,8 @@ pub fn project_routes() -> Router<Shared> {
         .route("/api/projects/{name}/file", get(read_file).put(write_file))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
+        .route("/api/projects/{name}/synctex/view", get(synctex_view))
+        .route("/api/projects/{name}/synctex/edit", get(synctex_edit))
         .route("/ws/doc/{name}/{*path}", get(ws_doc))
         .route("/ws/events/{name}", get(ws_events))
 }
@@ -160,16 +162,34 @@ async fn read_file(
         .into_response())
 }
 
+#[derive(Deserialize)]
+struct WriteQuery {
+    path: String,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+/// Crea o sube un archivo (texto o imagen). Sin `overwrite=true` no pisa uno existente.
 async fn write_file(
     State(st): State<Shared>,
     Path(name): Path<String>,
-    Query(q): Query<FileQuery>,
+    Query(q): Query<WriteQuery>,
     body: Bytes,
 ) -> ApiResult<Json<serde_json::Value>> {
     let dir = paths::project_dir(&st.root, &name)?;
     let full = paths::resolve_for_write(&dir, &q.path)?;
-    tokio::fs::write(&full, &body).await?;
-    Ok(Json(json!({ "ok": true, "size": body.len() })))
+    if full.is_dir() {
+        return Err(ApiError(StatusCode::CONFLICT, "ya existe una carpeta con ese nombre".into()));
+    }
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true);
+    if q.overwrite { opts.create(true).truncate(true); } else { opts.create_new(true); }
+    let mut f = opts.open(&full).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => ApiError(StatusCode::CONFLICT, "ya existe un archivo con ese nombre".into()),
+        _ => e.into(),
+    })?;
+    tokio::io::AsyncWriteExt::write_all(&mut f, &body).await?;
+    Ok(Json(json!({ "ok": true, "path": q.path, "size": body.len() })))
 }
 
 async fn compile_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<CompileResult>> {
@@ -225,7 +245,13 @@ async fn ws_events(
     Ok(ws.max_message_size(64 * 1024).on_upgrade(move |socket| collab::ws::serve_events(hub, socket, stop)))
 }
 
-async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Response> {
+#[derive(Deserialize)]
+struct PdfQuery {
+    #[serde(default)]
+    download: bool,
+}
+
+async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>, Query(q): Query<PdfQuery>) -> ApiResult<Response> {
     let dir = paths::project_dir(&st.root, &name)?;
     let main = projects::main_file(&dir).ok_or(PathError::NotFound)?;
     let pdf = compile::build_dir(&dir).join(format!("{}.pdf", main.trim_end_matches(".tex")));
@@ -234,7 +260,7 @@ async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>) -> ApiResul
         [
             (header::CONTENT_TYPE, "application/pdf".to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
-            (header::CONTENT_DISPOSITION, format!("inline; filename=\"{}.pdf\"", sanitize(&name))),
+            (header::CONTENT_DISPOSITION, format!("{}; filename=\"{}.pdf\"", if q.download { "attachment" } else { "inline" }, sanitize(&name))),
         ],
         data,
     )
@@ -243,4 +269,54 @@ async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>) -> ApiResul
 
 fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+// ── SyncTeX ──
+
+fn load_synctex(dir: &std::path::Path) -> ApiResult<crate::synctex::SyncTex> {
+    let main = projects::main_file(dir).ok_or(PathError::NotFound)?;
+    let gz = compile::build_dir(dir).join(format!("{}.synctex.gz", main.trim_end_matches(".tex")));
+    let sandbox = compile::sandbox::sandbox_dir(dir);
+    crate::synctex::SyncTex::load(&gz, &sandbox)
+        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "aún no hay datos de SyncTeX; compila primero".into()))
+}
+
+#[derive(Deserialize)]
+struct ViewQuery {
+    file: String,
+    line: u32,
+}
+
+/// Código → PDF.
+async fn synctex_view(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Query(q): Query<ViewQuery>,
+) -> ApiResult<Json<crate::synctex::PdfRect>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    paths::validate_rel_path(&q.file)?;
+    let r = tokio::task::spawn_blocking(move || load_synctex(&dir).map(|s| s.view(&q.file, q.line)))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    r.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "esa línea no aparece en el PDF".into()))
+}
+
+#[derive(Deserialize)]
+struct EditQuery {
+    page: u32,
+    x: f64,
+    y: f64,
+}
+
+/// PDF → código.
+async fn synctex_edit(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Query(q): Query<EditQuery>,
+) -> ApiResult<Json<crate::synctex::SourcePos>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let r = tokio::task::spawn_blocking(move || load_synctex(&dir).map(|s| s.edit(q.page, q.x, q.y)))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    r.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no hay código para ese punto".into()))
 }

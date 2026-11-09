@@ -1,5 +1,6 @@
 // Vista previa del PDF con PDF.js (sin CDN: el worker va incrustado).
 import * as pdfjs from "pdfjs-dist";
+import type { PdfRect } from "./api";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.js";
 
@@ -8,7 +9,11 @@ export class PdfView {
   private generation = 0;
   private data: ArrayBuffer | null = null;
   private zoom = 1;
+  /** Ancho de cada página en puntos PDF (para convertir píxeles ↔ bp). */
+  private pageWidths: number[] = [];
   onPages: (n: number) => void = () => {};
+  /** Doble clic sobre una página: número de página (desde 1) y punto en bp desde arriba a la izquierda. */
+  onSyncClick: (page: number, x: number, y: number) => void = () => {};
 
   constructor() {
     this.el = document.createElement("div");
@@ -19,6 +24,16 @@ export class PdfView {
       window.clearTimeout(t);
       t = window.setTimeout(() => void this.rerender(), 150);
     }).observe(this.el);
+    this.el.addEventListener("dblclick", (e) => {
+      const page = (e.target as HTMLElement).closest<HTMLElement>(".pdf-page");
+      if (!page) return;
+      const n = Number(page.dataset.page);
+      const r = page.getBoundingClientRect();
+      const k = this.pageWidths[n - 1] / r.width;
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      this.onSyncClick(n, (e.clientX - r.left) * k, (e.clientY - r.top) * k);
+    });
   }
 
   get hasPdf(): boolean { return this.data !== null; }
@@ -41,6 +56,26 @@ export class PdfView {
     await this.rerender();
   }
 
+  /** Resalta un rectángulo (en bp) y lo centra en la vista. */
+  highlight(rect: PdfRect): void {
+    const page = this.el.querySelector<HTMLElement>(`.pdf-page[data-page="${rect.page}"]`);
+    const width = this.pageWidths[rect.page - 1];
+    if (!page || !width) return;
+    const k = page.clientWidth / width;
+    this.el.querySelectorAll(".sync-mark").forEach((m) => m.remove());
+    const mark = document.createElement("div");
+    mark.className = "sync-mark";
+    const pad = 3;
+    Object.assign(mark.style, {
+      left: `${rect.x * k - pad}px`, top: `${rect.y * k - pad}px`,
+      width: `${rect.w * k + 2 * pad}px`, height: `${rect.h * k + 2 * pad}px`,
+    });
+    page.append(mark);
+    const top = page.offsetTop + rect.y * k - this.el.clientHeight / 2;
+    this.el.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    window.setTimeout(() => mark.remove(), 2200);
+  }
+
   /** Renderiza conservando la posición de scroll (sin parpadeo). */
   private async rerender(): Promise<void> {
     if (!this.data) return;
@@ -50,7 +85,8 @@ export class PdfView {
       const doc = await task.promise;
       const width = Math.max(200, this.el.clientWidth - 48) * this.zoom;
       const dpr = window.devicePixelRatio || 1;
-      const canvases: HTMLCanvasElement[] = [];
+      const pages: HTMLElement[] = [];
+      const widths: number[] = [];
       for (let i = 1; i <= doc.numPages; i++) {
         const page = await doc.getPage(i);
         const base = page.getViewport({ scale: 1 });
@@ -58,14 +94,21 @@ export class PdfView {
         const canvas = document.createElement("canvas");
         canvas.width = Math.floor(vp.width);
         canvas.height = Math.floor(vp.height);
-        canvas.style.width = `${Math.floor(vp.width / dpr)}px`;
-        canvas.style.height = `${Math.floor(vp.height / dpr)}px`;
+        const wrap = document.createElement("div");
+        wrap.className = "pdf-page";
+        wrap.dataset.page = String(i);
+        wrap.title = "Doble clic: ir al código";
+        wrap.style.width = `${Math.floor(vp.width / dpr)}px`;
+        wrap.style.height = `${Math.floor(vp.height / dpr)}px`;
+        wrap.append(canvas);
         await page.render({ canvas, viewport: vp }).promise;
         if (gen !== this.generation) return;
-        canvases.push(canvas);
+        pages.push(wrap);
+        widths.push(base.width);
       }
       const top = this.el.scrollTop;
-      this.el.replaceChildren(...canvases);
+      this.el.replaceChildren(...pages);
+      this.pageWidths = widths;
       this.el.scrollTop = top;
       this.onPages(doc.numPages);
     } finally {

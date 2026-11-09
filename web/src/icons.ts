@@ -20,4 +20,9 @@ export const icons = {
   back: () => svg(`<path d="m15 18-6-6 6-6"/>`),
   zoomIn: () => svg(`<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>`),
   zoomOut: () => svg(`<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6"/>`),
+  folder: () => svg(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`),
+  chevron: () => svg(`<path d="m6 9 6 6 6-6"/>`, "icon chev"),
+  newFile: () => svg(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9 15h6"/>`),
+  upload: () => svg(`<path d="M12 16V4m0 0-4 4m4-4 4 4M5 20h14"/>`),
+  locate: () => svg(`<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>`),
 };
