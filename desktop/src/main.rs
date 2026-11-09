@@ -72,6 +72,8 @@ fn open_window(app: &tauri::AppHandle, label: &str, url: Url, origin: String, si
         .inner_size(size.0, size.1)
         .min_inner_size(480.0, 360.0)
         .center()
+        // La principal siempre se abre maximizada; las demás (visor del PDF), a su tamaño.
+        .maximized(label == "main")
         .on_navigation(move |u| {
             if u.origin().ascii_serialization() == nav_origin {
                 return true;

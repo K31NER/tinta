@@ -1,6 +1,7 @@
 // Ventana «Configuración» (desde la portada): tu nombre, la API key de OpenRouter
 // y los modelos gratuitos del asistente, en orden de preferencia.
-import { aiAsk, freeModels, getSettings, saveSettings, type FreeModel, type Settings } from "./api";
+import { aiAsk, appInfo, freeModels, getSettings, saveSettings, uninstallApp, type FreeModel, type Settings } from "./api";
+import { askConfirm } from "./ui";
 import { saveUserName } from "./collab";
 import { h } from "./dom";
 import { icons } from "./icons";
@@ -94,6 +95,23 @@ export async function openSettings(onSaved?: (s: Settings) => void): Promise<voi
   };
 
   const saveBtn = h("button", { class: "btn primary" }, "Guardar");
+  // Aplicación: dónde están los proyectos y, en la app instalada, desinstalar.
+  const appSec = h("section", { class: "settings-sec", hidden: true });
+  void appInfo().then((info) => {
+    appSec.hidden = false;
+    appSec.append(
+      h("p", { class: "section-label" }, "Aplicación"),
+      h("p", { class: "muted small" }, "Tus proyectos están en ", h("code", {}, info.root), "."),
+    );
+    if (!info.uninstall) return;
+    appSec.append(h("div", { class: "row" }, h("button", { class: "btn danger-outline", onclick: async () => {
+      const ok = await askConfirm("¿Desinstalar Tinta?",
+        (info.uninstall === "windows" ? "Se abrirá el desinstalador de Windows y Tinta se cerrará. " : "Tinta se moverá a la Papelera y se cerrará. ")
+        + `Tus proyectos no se borran: siguen en ${info.root}.`, "Desinstalar", true);
+      if (!ok) return;
+      try { await uninstallApp(); } catch (ex) { err.textContent = (ex as Error).message; }
+    } }, icons.trash(), "Desinstalar Tinta")));
+  }).catch(() => {});
   const dlg = h("dialog", { class: "modal settings-modal" },
     h("div", { class: "modal-head" },
       h("h2", {}, "Configuración"),
@@ -119,6 +137,7 @@ export async function openSettings(onSaved?: (s: Settings) => void): Promise<voi
       h("div", { class: "settings-subhead" }, h("span", {}, "Modelos gratuitos disponibles"), h("span", { class: "spacer" }), search),
       modelsMsg, availList,
     ),
+    appSec,
     err,
     h("div", { class: "modal-actions" },
       h("button", { class: "btn", onclick: () => dlg.close() }, "Cancelar"),

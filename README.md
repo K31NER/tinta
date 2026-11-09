@@ -106,14 +106,17 @@ Para **importar** un proyecto, pulsa *Importar* en la pantalla de proyectos (o a
 
 Al importar un `.zip` se ignoran los archivos ocultos y se rechazan las rutas que intenten salir de la carpeta. Además, hay un límite de 5.000 archivos y 500 MB descomprimidos. El tamaño del archivo subido está limitado por `max_upload_mb`.
 
-En la app de escritorio instalada, al pie de la pantalla de proyectos está **Desinstalar Tinta**. En Windows abre el desinstalador; en macOS mueve la app a la Papelera. Tus proyectos no se borran.
+En la app de escritorio instalada, **Desinstalar Tinta** está en **Configuración** (abajo, en *Aplicación*). En Windows abre el desinstalador; en macOS mueve la app a la Papelera. Tus proyectos no se borran.
 
 Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) para cerrar Tinta. Al cerrarlo se guarda todo, se cierra el túnel y dejan de funcionar todos los enlaces de invitación.
 
 ### En la portada
 
-- **Favoritos:** la estrella de cada tarjeta. Los favoritos salen los primeros en *Todos* y tienen su propia pestaña.
-- **Grupos:** *+ Grupo* crea uno; el botón de carpeta de cada tarjeta mete o saca el proyecto de los grupos (un proyecto puede estar en varios). Clic derecho o *⋯* en un grupo para renombrarlo o eliminarlo (eliminar un grupo no borra sus proyectos).
+- **Vista:** cuadrícula con la primera página del último PDF compilado de cada proyecto, o lista (ordenable por nombre o por fecha). El botón está junto al buscador y se recuerda. **/** o **Ctrl+K** llevan al buscador.
+- **Barra lateral:** *Todos los proyectos* los muestra todos juntos; *Favoritos* y cada grupo filtran. Abajo están la carpeta de proyectos y **Configuración**.
+- **Favoritos:** la estrella de cada proyecto. Los favoritos salen siempre los primeros de la lista.
+- **Grupos:** el **+** junto a *Grupos* crea uno. Para meter o sacar un proyecto, abre su menú (**⋯** o clic derecho) → *Grupos…*; un proyecto puede estar en varios. Clic derecho o *⋯* en un grupo para renombrarlo o eliminarlo (eliminar un grupo no borra sus proyectos).
+- El menú de cada proyecto también tiene *Renombrar*, *Exportar en .zip* y *Eliminar*.
 - Se guardan en `.tinta-inicio.json`, dentro de la carpeta de proyectos, y se mantienen al renombrar o borrar proyectos. Los invitados no tienen acceso.
 
 ### En el editor
@@ -135,7 +138,7 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Ver el PDF en otra ventana | botón ↗ encima del PDF: lectura continua o **presentación** (una página a pantalla completa; ← → o clic para pasar, **P** cambia de modo, **F** pantalla completa). Se actualiza sola al compilar. Mientras está abierta, el editor oculta su vista previa y el código ocupa ese espacio (botón *PDF en otra ventana* arriba para verla igualmente); al cerrarla, vuelve |
 | Ocultar advertencias | *Ocultar advertencias* en el panel de debajo del PDF (los errores se siguen viendo; se recuerda) |
 | Descargar el PDF | botón ⬇ encima del PDF |
-| Exportar el proyecto en `.zip` | **Exportar** en la barra superior, o el botón ⬇ de la tarjeta en la portada |
+| Exportar el proyecto en `.zip` | **Exportar** en la barra superior, o *Exportar en .zip* en el menú ⋯ del proyecto en la portada |
 | Cambiar tu nombre visible | clic en tu avatar (arriba a la derecha) |
 
 Renombrar archivos se hace en el explorador o Finder: Tinta detecta el cambio.

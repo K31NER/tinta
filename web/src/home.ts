@@ -1,6 +1,6 @@
-// Vista: lista y creación de proyectos, con favoritos y grupos.
+// Portada: barra lateral (todos, favoritos y grupos) y proyectos en cuadrícula o lista.
 import {
-  appInfo, createProject, deleteProject, exportUrl, getOrganize, importProject, listProjects, renameProject, saveOrganize, uninstallApp,
+  createProject, deleteProject, exportUrl, getOrganize, importProject, listProjects, renameProject, saveOrganize,
   type Organize,
 } from "./api";
 import { askConfirm, askText, contextMenu, type MenuItem } from "./ui";
@@ -9,6 +9,8 @@ import { h } from "./dom";
 import { icons } from "./icons";
 
 type Proj = { name: string; modified: number };
+type View = "grid" | "list";
+type Sort = "modified" | "name";
 
 const fmtDate = (s: number) => {
   const mins = Math.round((Date.now() / 1000 - s) / 60);
@@ -16,51 +18,62 @@ const fmtDate = (s: number) => {
   if (mins < 1) return "ahora mismo";
   if (mins < 60) return rtf.format(-mins, "minute");
   if (mins < 60 * 24) return rtf.format(-Math.round(mins / 60), "hour");
-  if (mins < 60 * 24 * 7) return rtf.format(-Math.round(mins / 1440), "day");
+  if (mins < 60 * 24 * 30) return rtf.format(-Math.round(mins / 1440), "day");
+  if (mins < 60 * 24 * 365) return rtf.format(-Math.round(mins / 43200), "month");
   return new Date(s * 1000).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
 };
-const greeting = () => {
-  const hr = new Date().getHours();
-  return hr < 6 ? "Buenas noches" : hr < 12 ? "Buenos días" : hr < 20 ? "Buenas tardes" : "Buenas noches";
-};
-/** Tono estable por proyecto (para la «portada» de su tarjeta). */
-const hue = (name: string) => [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+const remember = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* nada */ } };
+const recall = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+
+/** Hoja en blanco con renglones (mientras carga la miniatura o si no hay PDF). */
 const paper = () => h("div", { class: "paper", "aria-hidden": "true" },
   h("i", { class: "l t" }), h("i", { class: "l" }), h("i", { class: "l" }), h("i", { class: "l s" }), h("i", { class: "l" }), h("i", { class: "l m" }));
 
+/** Miniatura del PDF; se carga cuando la tarjeta entra en pantalla. */
+const thumbObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    thumbObserver.unobserve(e.target);
+    const el = e.target as HTMLElement;
+    void import("./thumb").then(({ pdfThumb }) => pdfThumb(el.dataset.name!, Number(el.dataset.modified))).then((url) => {
+      if (!url) return;
+      const img = h("img", { src: url, alt: "", draggable: "false" });
+      el.replaceChildren(img);
+      el.classList.add("has-img");
+    }).catch(() => {});
+  }
+}, { rootMargin: "200px" });
+const thumb = (p: Proj, cls: string) => {
+  const el = h("div", { class: cls, "data-name": p.name, "data-modified": String(p.modified) }, paper());
+  thumbObserver.observe(el);
+  return el;
+};
+
 export async function renderHome(root: HTMLElement): Promise<void> {
   document.title = "Tinta";
-  const grid = h("div", { class: "project-sections" });
-  const filters = h("nav", { class: "filters", "aria-label": "Filtrar proyectos" });
   const err = h("div", { class: "error-msg" });
-  const input = h("input", { class: "new-input", placeholder: "Nombre del proyecto nuevo…", "aria-label": "Nombre del proyecto nuevo", autocomplete: "off", spellcheck: false });
-  const where = h("span", { class: "where" });
-  const count = h("span", { class: "count" });
-  const search = h("input", { class: "search", type: "search", placeholder: "Buscar", "aria-label": "Buscar proyectos", hidden: true });
+  const content = h("div", { class: "hs-content" });
+  const groupsNav = h("nav", { class: "hs-nav", "aria-label": "Grupos" });
+  const mainNav = h("nav", { class: "hs-nav", "aria-label": "Proyectos" });
+  const title = h("h1", {});
+  const where = h("p", { class: "hs-where" });
+  const search = h("input", { class: "hs-search-in", type: "search", placeholder: "Buscar", "aria-label": "Buscar proyectos" }) as HTMLInputElement;
+  const viewSeg = h("div", { class: "hs-views", role: "group", "aria-label": "Vista" });
 
-  const form = h("form", { class: "new-project", onsubmit: async (e: Event) => {
-    e.preventDefault();
-    const name = input.value.trim();
-    if (!name) { input.focus(); return; }
-    err.textContent = "";
-    try {
-      await createProject(name);
-      // Si estás viendo un grupo, el proyecto nuevo entra en él.
-      if (filter.startsWith("g:")) {
-        const g = filter.slice(2);
-        await saveOrganize({ ...org, groups: org.groups.map((x) => x.name === g ? { ...x, projects: [...x.projects, name] } : x) }).catch(() => {});
-      }
-      location.href = `/p/${encodeURIComponent(name)}`;
-    } catch (ex) {
-      err.textContent = (ex as Error).message;
-    }
-  } }, h("span", { class: "new-plus" }, icons.plus()), input,
-    h("button", { class: "btn primary", type: "submit" }, "Crear"),
-  );
-  const importBtn = h("button", { class: "btn ghost", type: "button", title: "Importar un .tex (con sus imágenes) o un .zip de Overleaf", onclick: () => fileInput.click() }, icons.upload(), "Importar");
+  // ── Estado ──
+  let all: Proj[] = [];
+  let org: Organize = { favorites: [], groups: [] };
+  let filter = recall("tinta.homeFilter") ?? "all"; // "all", "fav" o "g:<grupo>"
+  let view: View = recall("tinta.homeView") === "list" ? "list" : "grid";
+  let sort: Sort = recall("tinta.homeSort") === "name" ? "name" : "modified";
+  const isFav = (n: string) => org.favorites.includes(n);
+  const group = (g: string) => org.groups.find((x) => x.name === g);
+  const setFilter = (f: string) => { filter = f; remember("tinta.homeFilter", f); draw(); };
+  const setView = (v: View) => { view = v; remember("tinta.homeView", v); draw(); };
+  const setSort = (s: Sort) => { sort = s; remember("tinta.homeSort", s); draw(); };
 
   // ── Importar (.tex sueltos o .zip) ──
-  const fileInput = h("input", { type: "file", multiple: true, hidden: true, accept: ".tex,.zip,.bib,.sty,.cls,.bst,.png,.jpg,.jpeg,.pdf,.eps" });
+  const fileInput = h("input", { type: "file", multiple: true, hidden: true, accept: ".tex,.zip,.bib,.sty,.cls,.bst,.png,.jpg,.jpeg,.pdf,.eps" }) as HTMLInputElement;
   const doImport = async (files: File[]) => {
     if (files.length === 0) return;
     const lead = files.find((f) => /\.zip$/i.test(f.name)) ?? files.find((f) => /\.tex$/i.test(f.name));
@@ -86,58 +99,21 @@ export async function renderHome(root: HTMLElement): Promise<void> {
   };
   fileInput.addEventListener("change", () => { const fs = [...(fileInput.files ?? [])]; fileInput.value = ""; void doImport(fs); });
 
-  // ── Desinstalar (solo en la app de escritorio instalada) ──
-  const footer = h("footer", { class: "home-foot" });
-  void appInfo().then((info) => {
-    if (!info.uninstall) return;
-    footer.append(h("button", { class: "btn ghost small", onclick: async () => {
-      const ok = await askConfirm("¿Desinstalar Tinta?",
-        (info.uninstall === "windows"
-          ? "Se abrirá el desinstalador de Windows y Tinta se cerrará. "
-          : "Tinta se moverá a la Papelera y se cerrará. ")
-        + `Tus proyectos no se borran: siguen en ${info.root}.`,
-        "Desinstalar", true);
-      if (!ok) return;
-      try { await uninstallApp(); } catch (ex) { err.textContent = (ex as Error).message; }
-    } }, icons.trash(), "Desinstalar Tinta"));
-  }).catch(() => { /* sin info: no se muestra */ });
-
-  footer.prepend(where);
-  const main = h("main", { class: "home" },
-    h("header", { class: "home-top" }, h("div", { class: "brand" }, icons.logo(), h("span", {}, "Tinta")), h("span", { class: "spacer" }), importBtn,
-      h("button", { class: "btn ghost", title: "Configuración: tu nombre y el asistente de IA", "aria-label": "Configuración", onclick: () => void openSettings() }, icons.gear(), "Configuración")),
-    h("section", { class: "hero" },
-      h("h1", {}, greeting()),
-      h("p", { class: "sub" }, "Tus documentos LaTeX, en tu equipo. Escribe, compila y comparte."),
-      form,
-    ),
-    fileInput, err,
-    h("div", { class: "list-head" }, h("h2", {}, "Proyectos"), count, h("span", { class: "spacer" }), search),
-    filters,
-    grid,
-    h("p", { class: "drop-hint" }, "Arrastra aquí un .zip de Overleaf o un .tex para importarlo."),
-    footer,
-  );
-  // Arrastrar un .zip o .tex a la página también importa.
-  main.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
-  main.addEventListener("dragleave", (e) => { if (!main.contains(e.relatedTarget as Node)) main.classList.remove("drop"); });
-  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); void doImport([...(e.dataTransfer?.files ?? [])]); });
-  root.replaceChildren(main);
-
-  // ── Estado: proyectos, favoritos y grupos ──
-  let all: Proj[] = [];
-  let org: Organize = { favorites: [], groups: [] };
-  // Filtro elegido: "all", "fav" o "g:<grupo>" (se recuerda en este navegador).
-  let filter = "all";
-  try { filter = localStorage.getItem("tinta.homeFilter") ?? "all"; } catch { /* nada */ }
-  const setFilter = (f: string) => {
-    filter = f;
-    try { localStorage.setItem("tinta.homeFilter", f); } catch { /* nada */ }
-    draw();
+  const newProject = async () => {
+    const inGroup = filter.startsWith("g:") ? filter.slice(2) : null;
+    const name = await askText("Proyecto nuevo", { label: inGroup ? `Entrará en el grupo «${inGroup}».` : "Nombre del proyecto:", value: "", ok: "Crear" });
+    if (!name) return;
+    err.textContent = "";
+    try {
+      await createProject(name);
+      if (inGroup) await saveOrganize({ ...org, groups: org.groups.map((x) => x.name === inGroup ? { ...x, projects: [...x.projects, name] } : x) }).catch(() => {});
+      location.href = `/p/${encodeURIComponent(name)}`;
+    } catch (ex) {
+      err.textContent = (ex as Error).message;
+    }
   };
-  const isFav = (n: string) => org.favorites.includes(n);
-  const group = (g: string) => org.groups.find((x) => x.name === g);
 
+  // ── Favoritos y grupos ──
   /** Guarda favoritos/grupos; si falla, vuelve a lo que hay en el servidor. */
   const persist = async (next: Organize) => {
     org = next;
@@ -167,15 +143,12 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     if (wasActive) setFilter(`g:${name}`);
   };
   const deleteGroup = async (g: string) => {
-    const ok = await askConfirm(`¿Eliminar el grupo «${g}»?`, "Solo se quita el grupo: los proyectos no se borran y siguen en «Todos».", "Eliminar grupo", true);
+    const ok = await askConfirm(`¿Eliminar el grupo «${g}»?`, "Solo se quita el grupo: los proyectos no se borran y siguen en «Todos los proyectos».", "Eliminar grupo", true);
     if (!ok) return;
     if (filter === `g:${g}`) setFilter("all");
     await persist({ ...org, groups: org.groups.filter((x) => x.name !== g) });
   };
-
-  /** Menú «Grupos» de una tarjeta: marcar/desmarcar grupos y crear uno nuevo. */
-  const groupMenu = (n: string, at: HTMLElement) => {
-    const r = at.getBoundingClientRect();
+  const groupMenu = (n: string, x: number, y: number) => {
     const items: (MenuItem | "sep")[] = org.groups.map((g) => ({
       label: g.name,
       icon: g.projects.includes(n) ? icons.check() : h("span", { class: "icon" }),
@@ -183,110 +156,15 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     }));
     if (items.length) items.push("sep");
     items.push({ label: "Nuevo grupo…", icon: icons.plus(), run: () => void newGroup(n) });
-    contextMenu(r.left, r.bottom + 4, items);
+    contextMenu(x, y, items);
   };
 
-  const card = (p: Proj) => {
-    const fav = isFav(p.name);
-    return h("li", { class: `project-item${fav ? " fav" : ""}`, style: `--hue: ${hue(p.name)}` },
-      h("a", { class: "project-card", href: `/p/${encodeURIComponent(p.name)}` },
-        h("div", { class: "cover" }, paper()),
-        h("div", { class: "meta" }, h("div", { class: "name" }, p.name), h("div", { class: "date" }, `Editado ${fmtDate(p.modified)}`)),
-      ),
-      h("button", {
-        class: "star-btn", title: fav ? "Quitar de favoritos" : "Marcar como favorito", "aria-pressed": String(fav), "aria-label": `Favorito: ${p.name}`,
-        onclick: () => toggleFav(p.name),
-      }, icons.star(fav)),
-      h("div", { class: "card-actions" },
-        h("button", { class: "btn ghost", title: "Grupos", "aria-label": `Grupos de ${p.name}`, onclick: (e: Event) => groupMenu(p.name, e.currentTarget as HTMLElement) }, icons.folder()),
-        h("button", { class: "btn ghost", title: "Renombrar", "aria-label": `Renombrar ${p.name}`, onclick: () => void rename(p.name) }, icons.pencil()),
-        h("a", { class: "btn ghost", title: "Exportar en .zip", "aria-label": `Exportar ${p.name} en .zip`, href: exportUrl(p.name), download: `${p.name}.zip` }, icons.download()),
-        h("button", { class: "btn ghost del", title: "Eliminar", "aria-label": `Eliminar ${p.name}`, onclick: () => void remove(p.name) }, icons.trash()),
-      ),
-    );
-  };
-  const section = (title: string | null, list: Proj[]) => h("section", { class: "proj-section" },
-    title ? h("p", { class: "section-label" }, title) : null,
-    h("ul", { class: "project-grid" }, ...list.map(card)));
-  const empty = (strong: string, text: string) => h("div", { class: "empty" }, h("strong", {}, strong), h("span", {}, text));
-
-  const chip = (key: string, label: string, n: number, icon?: Element) =>
-    h("button", { class: `chip${filter === key ? " on" : ""}`, "data-filter": key, onclick: () => setFilter(key) },
-      icon ?? null, h("span", {}, label), h("span", { class: "chip-n" }, String(n)));
-  const drawFilters = () => {
-    const existing = new Set(all.map((p) => p.name));
-    const nFav = org.favorites.filter((n) => existing.has(n)).length;
-    const kids: Element[] = [chip("all", "Todos", all.length), chip("fav", "Favoritos", nFav, icons.star(true))];
-    for (const g of org.groups) {
-      const key = `g:${g.name}`;
-      const b = chip(key, g.name, g.projects.filter((n) => existing.has(n)).length, icons.folder());
-      const menu = (x: number, y: number) => contextMenu(x, y, [
-        { label: "Renombrar grupo", icon: icons.pencil(), run: () => void renameGroup(g.name) },
-        { label: "Eliminar grupo", icon: icons.trash(), danger: true, run: () => void deleteGroup(g.name) },
-      ]);
-      b.addEventListener("contextmenu", (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
-      kids.push(b);
-      if (filter === key) {
-        kids.push(h("button", {
-          class: "chip-more", title: "Opciones del grupo", "aria-label": `Opciones del grupo ${g.name}`,
-          onclick: (e: Event) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); menu(r.left, r.bottom + 4); },
-        }, icons.more()));
-      }
-    }
-    kids.push(h("button", { class: "chip add", title: "Crear un grupo para ordenar tus proyectos", onclick: () => void newGroup() }, icons.plus(), h("span", {}, "Grupo")));
-    filters.replaceChildren(...kids);
-    filters.hidden = all.length === 0;
-  };
-
-  const draw = () => {
-    if (filter !== "all" && filter !== "fav" && !(filter.startsWith("g:") && group(filter.slice(2)))) filter = "all";
-    drawFilters();
-    count.textContent = all.length ? String(all.length) : "";
-    search.hidden = all.length < 6;
-    if (all.length === 0) {
-      grid.replaceChildren(empty("Aún no hay proyectos", "Escribe un nombre arriba para crear el primero, o importa uno de Overleaf."));
-      return;
-    }
-    const q = search.value.trim().toLowerCase();
-    const match = (p: Proj) => !q || p.name.toLowerCase().includes(q);
-    if (filter === "fav") {
-      const list = all.filter((p) => isFav(p.name) && match(p));
-      grid.replaceChildren(list.length ? section(null, list)
-        : q ? empty("Sin resultados", "Ningún favorito coincide con la búsqueda.")
-        : empty("Aún no tienes favoritos", "Pulsa la estrella de un proyecto: aparecerá aquí y el primero en «Todos»."));
-      return;
-    }
-    if (filter.startsWith("g:")) {
-      const g = group(filter.slice(2))!;
-      const list = all.filter((p) => g.projects.includes(p.name) && match(p));
-      list.sort((a, b) => Number(isFav(b.name)) - Number(isFav(a.name)) || b.modified - a.modified);
-      grid.replaceChildren(list.length ? section(null, list)
-        : q ? empty("Sin resultados", "Ningún proyecto del grupo coincide con la búsqueda.")
-        : empty("Este grupo está vacío", "Añade proyectos con el botón de carpeta que aparece al pasar el ratón por cada tarjeta, o crea uno nuevo arriba (entrará en este grupo)."));
-      return;
-    }
-    const favs = all.filter((p) => isFav(p.name) && match(p));
-    const rest = all.filter((p) => !isFav(p.name) && match(p));
-    if (!favs.length && !rest.length) { grid.replaceChildren(empty("Sin resultados", "Ningún proyecto coincide con la búsqueda.")); return; }
-    grid.replaceChildren(
-      ...(favs.length ? [section("Favoritos", favs)] : []),
-      ...(rest.length ? [section(favs.length ? "Todos los demás" : null, rest)] : []),
-    );
-  };
-
-  const reload = async () => {
-    const [p, o] = await Promise.all([listProjects(), getOrganize().catch(() => org)]);
-    org = o;
-    all = [...p.projects].sort((a, b) => b.modified - a.modified);
-    where.textContent = p.root;
-    draw();
-  };
-  search.addEventListener("input", () => draw());
+  // ── Acciones de un proyecto ──
   const rename = async (name: string) => {
     const n = await askText("Renombrar proyecto", { label: "La carpeta del proyecto se renombrará también en el disco.", value: name, ok: "Renombrar" });
     if (!n || n === name) return;
     err.textContent = "";
-    try { await renameProject(name, n); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+    try { await renameProject(name, n); void import("./thumb").then((t) => t.forgetThumb(name)); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
   };
   const remove = async (name: string) => {
     const ok = await askConfirm(`¿Eliminar «${name}»?`,
@@ -294,10 +172,179 @@ export async function renderHome(root: HTMLElement): Promise<void> {
       "Mover a la papelera", true);
     if (!ok) return;
     err.textContent = "";
-    try { await deleteProject(name); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+    try { await deleteProject(name); void import("./thumb").then((t) => t.forgetThumb(name)); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+  };
+  const download = (name: string) => {
+    const a = h("a", { href: exportUrl(name), download: `${name}.zip` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  };
+  const projectMenu = (p: Proj, x: number, y: number) => {
+    const fav = isFav(p.name);
+    contextMenu(x, y, [
+      { label: "Abrir", icon: icons.file(), run: () => { location.href = `/p/${encodeURIComponent(p.name)}`; } },
+      { label: fav ? "Quitar de favoritos" : "Añadir a favoritos", icon: icons.star(!fav), run: () => toggleFav(p.name) },
+      { label: "Grupos…", icon: icons.folder(), run: () => groupMenu(p.name, x, y) },
+      "sep",
+      { label: "Renombrar", icon: icons.pencil(), run: () => void rename(p.name) },
+      { label: "Exportar en .zip", icon: icons.download(), run: () => download(p.name) },
+      "sep",
+      { label: "Eliminar", icon: icons.trash(), danger: true, run: () => void remove(p.name) },
+    ]);
+  };
+  const moreBtn = (p: Proj) => h("button", {
+    class: "hs-more", title: "Más acciones", "aria-label": `Más acciones de ${p.name}`,
+    onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); projectMenu(p, r.left, r.bottom + 4); },
+  }, icons.more());
+  const starBtn = (p: Proj) => {
+    const fav = isFav(p.name);
+    return h("button", {
+      class: `hs-star${fav ? " on" : ""}`, title: fav ? "Quitar de favoritos" : "Marcar como favorito", "aria-pressed": String(fav), "aria-label": `Favorito: ${p.name}`,
+      onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); toggleFav(p.name); },
+    }, icons.star(fav));
+  };
+  const groupsOf = (n: string) => org.groups.filter((g) => g.projects.includes(n)).map((g) => g.name);
+  const withMenu = <T extends HTMLElement>(el: T, p: Proj): T => {
+    el.addEventListener("contextmenu", (e) => { e.preventDefault(); projectMenu(p, e.clientX, e.clientY); });
+    return el;
   };
 
-  where.title = "Carpeta donde se guardan tus proyectos";
+  const card = (p: Proj) => withMenu(h("li", { class: `hs-card${isFav(p.name) ? " fav" : ""}` },
+    h("a", { href: `/p/${encodeURIComponent(p.name)}`, title: p.name },
+      h("div", { class: "hs-thumb-wrap" }, thumb(p, "hs-thumb")),
+      h("div", { class: "hs-card-name" }, p.name),
+      h("div", { class: "hs-card-date" }, fmtDate(p.modified)),
+    ),
+    starBtn(p), moreBtn(p),
+  ), p);
+
+  const row = (p: Proj) => withMenu(h("li", { class: `hs-row${isFav(p.name) ? " fav" : ""}` },
+    h("a", { href: `/p/${encodeURIComponent(p.name)}` },
+      thumb(p, "hs-row-thumb"),
+      h("span", { class: "hs-row-name" }, p.name),
+      h("span", { class: "hs-row-groups" }, ...groupsOf(p.name).map((g) => h("span", { class: "hs-tag" }, g))),
+      h("span", { class: "hs-row-date" }, fmtDate(p.modified)),
+    ),
+    starBtn(p), moreBtn(p),
+  ), p);
+
+  const empty = (strong: string, text: string) => h("div", { class: "empty" }, h("strong", {}, strong), h("span", {}, text));
+
+  // ── Barra lateral ──
+  const navItem = (key: string, label: string, n: number, icon: Element, extra?: Element) => {
+    const b = h("button", { class: `hs-item${filter === key ? " on" : ""}`, "data-filter": key, onclick: () => setFilter(key) },
+      icon, h("span", { class: "hs-item-label" }, label), h("span", { class: "hs-item-n" }, String(n)), extra ?? null);
+    return b;
+  };
+  const drawSide = () => {
+    const existing = new Set(all.map((p) => p.name));
+    const nFav = org.favorites.filter((n) => existing.has(n)).length;
+    mainNav.replaceChildren(
+      navItem("all", "Todos los proyectos", all.length, icons.layers()),
+      navItem("fav", "Favoritos", nFav, icons.star(true)),
+    );
+    groupsNav.replaceChildren(...org.groups.map((g) => {
+      const menu = (x: number, y: number) => contextMenu(x, y, [
+        { label: "Renombrar grupo", icon: icons.pencil(), run: () => void renameGroup(g.name) },
+        { label: "Eliminar grupo", icon: icons.trash(), danger: true, run: () => void deleteGroup(g.name) },
+      ]);
+      const more = h("span", {
+        class: "hs-item-more", role: "button", tabindex: "0", title: "Opciones del grupo", "aria-label": `Opciones del grupo ${g.name}`,
+        onclick: (e: Event) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); menu(r.left, r.bottom + 4); },
+      }, icons.more());
+      const b = navItem(`g:${g.name}`, g.name, g.projects.filter((n) => existing.has(n)).length, icons.folder(), more);
+      b.addEventListener("contextmenu", (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
+      return b;
+    }), ...(org.groups.length ? [] : [h("p", { class: "hs-hint" }, "Crea grupos para ordenar tus proyectos (Universidad, Trabajo…).")]));
+  };
+
+  // ── Contenido ──
+  const draw = () => {
+    if (filter !== "all" && filter !== "fav" && !(filter.startsWith("g:") && group(filter.slice(2)))) filter = "all";
+    drawSide();
+    title.textContent = filter === "all" ? "Todos los proyectos" : filter === "fav" ? "Favoritos" : filter.slice(2);
+    viewSeg.replaceChildren(
+      h("button", { class: view === "list" ? "on" : "", title: "Lista", "aria-label": "Ver como lista", "aria-pressed": String(view === "list"), onclick: () => setView("list") }, icons.list()),
+      h("button", { class: view === "grid" ? "on" : "", title: "Cuadrícula", "aria-label": "Ver como cuadrícula", "aria-pressed": String(view === "grid"), onclick: () => setView("grid") }, icons.grid()),
+    );
+    if (all.length === 0) {
+      content.replaceChildren(empty("Aún no hay proyectos", "Crea el primero con «Nuevo» o importa uno de Overleaf (también puedes arrastrar aquí el .zip)."));
+      return;
+    }
+    const q = search.value.trim().toLowerCase();
+    let list = all.filter((p) => !q || p.name.toLowerCase().includes(q));
+    if (filter === "fav") list = list.filter((p) => isFav(p.name));
+    else if (filter.startsWith("g:")) { const g = group(filter.slice(2))!; list = list.filter((p) => g.projects.includes(p.name)); }
+    // Favoritos siempre primero; luego por fecha o por nombre.
+    list.sort((a, b) => Number(isFav(b.name)) - Number(isFav(a.name))
+      || (sort === "name" ? a.name.localeCompare(b.name, "es", { sensitivity: "base", numeric: true }) : b.modified - a.modified));
+    if (!list.length) {
+      content.replaceChildren(q ? empty("Sin resultados", "Ningún proyecto coincide con la búsqueda.")
+        : filter === "fav" ? empty("Aún no tienes favoritos", "Pulsa la estrella de un proyecto: aparecerá aquí y el primero en la lista.")
+        : empty("Este grupo está vacío", "Añade proyectos desde su menú ⋯ → Grupos, o crea uno nuevo con «Nuevo» (entrará en este grupo)."));
+      return;
+    }
+    if (view === "grid") {
+      content.replaceChildren(h("ul", { class: "hs-grid" }, ...list.map(card)));
+    } else {
+      const sortBtn = (key: Sort, label: string, cls: string) => h("button", {
+        class: `hs-sort ${cls}${sort === key ? " on" : ""}`, onclick: () => setSort(key), title: `Ordenar por ${label.toLowerCase()}`,
+      }, label, sort === key ? icons.down() : null);
+      content.replaceChildren(
+        h("div", { class: "hs-list-head" }, sortBtn("name", "Nombre", "n"), h("span", { class: "g" }, "Grupos"), sortBtn("modified", "Modificado", "d")),
+        h("ul", { class: "hs-list" }, ...list.map(row)),
+      );
+    }
+  };
+
+  const reload = async () => {
+    const [p, o] = await Promise.all([listProjects(), getOrganize().catch(() => org)]);
+    org = o;
+    all = [...p.projects];
+    where.textContent = p.root.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
+    where.title = `Tus proyectos están en ${p.root}`;
+    draw();
+  };
+  search.addEventListener("input", () => draw());
+
+  const side = h("aside", { class: "hs-side" },
+    h("div", { class: "hs-brand" }, icons.logo(), h("span", {}, "Tinta")),
+    mainNav,
+    h("div", { class: "hs-label" }, h("span", {}, "Grupos"),
+      h("button", { class: "hs-add", title: "Nuevo grupo", "aria-label": "Nuevo grupo", onclick: () => void newGroup() }, icons.plus())),
+    groupsNav,
+    h("div", { class: "hs-foot" },
+      where,
+      h("button", { class: "hs-item", title: "Tu nombre, el asistente de IA y la aplicación", onclick: () => void openSettings() }, icons.gear(), h("span", { class: "hs-item-label" }, "Configuración")),
+    ),
+  );
+  const main = h("main", { class: "hs-main" },
+    h("header", { class: "hs-head" },
+      title,
+      h("span", { class: "spacer" }),
+      h("label", { class: "hs-search" }, icons.search(), search),
+      viewSeg,
+      h("button", { class: "btn", title: "Importar un .tex (con sus imágenes) o un .zip de Overleaf", onclick: () => fileInput.click() }, icons.upload(), "Importar"),
+      h("button", { class: "btn primary", onclick: () => void newProject() }, icons.plus(), "Nuevo"),
+    ),
+    err, fileInput,
+    content,
+    h("p", { class: "drop-hint" }, "Arrastra aquí un .zip de Overleaf o un .tex para importarlo."),
+  );
+  // Arrastrar un .zip o .tex a la portada también importa.
+  main.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
+  main.addEventListener("dragleave", (e) => { if (!main.contains(e.relatedTarget as Node)) main.classList.remove("drop"); });
+  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); void doImport([...(e.dataTransfer?.files ?? [])]); });
+  // «/» o Ctrl+K: buscar.
+  document.addEventListener("keydown", (e) => {
+    if ((e.key === "/" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) || (e.key === "k" && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault();
+      search.focus();
+    }
+  });
+  root.replaceChildren(h("div", { class: "hs" }, side, main));
+
   try {
     await reload();
   } catch (ex) {
