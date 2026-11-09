@@ -28,6 +28,7 @@ const NOISE: &[&str] = &[
     "something bad happened inside XeTeX",
     "the XeTeX engine had an unrecoverable error",
     "accessing absolute path",
+    "warnings were issued by the TeX engine",
 ];
 
 static RE_TEX_WARN: LazyLock<Regex> =

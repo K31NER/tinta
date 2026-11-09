@@ -60,6 +60,16 @@ const PATH_CMDS: &[(&str, usize)] = &[
     ("csvautobooktabular", 1), ("pgfplotstableread", 1), ("pgfimage", 1),
 ];
 
+/// Comandos que leen el archivo como texto TeX (o lo vuelcan como texto). No
+/// pueden apuntar a binarios: estos no se analizan, así que un PNG con texto TeX
+/// escondido (p. ej. en sus metadatos) colaría un `\input{/ruta/absoluta}`.
+const READS_AS_TEXT: &[&str] = &[
+    "input", "include", "InputIfFileExists", "lstinputlisting", "verbatiminput", "VerbatimInput",
+    "inputminted", "import", "subimport", "inputfrom", "subinputfrom", "includefrom", "subincludefrom",
+    "DTLloaddb", "csvreader", "csvautotabular", "csvautobooktabular", "pgfplotstableread",
+    "bibliography", "addbibresource", "addglobalbib",
+];
+
 /// Extensiones que no se analizan (binarios).
 const BINARY_EXT: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "pdf", "eps", "ps", "svg", "otf",
@@ -235,6 +245,8 @@ fn check_path_cmd(
                     push(start, "\\input debe ir seguido de una ruta literal".into());
                 } else if let Some(why) = bad_path(&tok) {
                     push(start, format!("\\input: {why}"));
+                } else if is_binary_ext(&tok) {
+                    push(start, format!("\\input no puede leer archivos binarios («{tok}»)"));
                 }
                 return;
             }
@@ -253,6 +265,10 @@ fn check_path_cmd(
         for p in parts {
             if let Some(why) = bad_path(&p) {
                 push(start, format!("\\{name}: {why}"));
+                return;
+            }
+            if READS_AS_TEXT.contains(&name) && is_binary_ext(p.trim()) {
+                push(start, format!("\\{name} no puede leer archivos binarios («{}»)", p.trim()));
                 return;
             }
         }

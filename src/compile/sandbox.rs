@@ -26,7 +26,12 @@ pub fn sandbox_dir(project: &Path) -> PathBuf {
 /// Sincroniza `project` → `sandbox`. Devuelve la lista de rutas relativas copiadas.
 pub fn sync(project: &Path, sandbox: &Path) -> Result<Vec<String>> {
     std::fs::create_dir_all(sandbox)?;
-    let files = projects::list_files(project)?;
+    // Los fuentes de diagramas (.mmd) no los lee TeX (usa el .png): no se copian,
+    // así ni se analizan ni se pueden incluir.
+    let files: Vec<_> = projects::list_files(project)?
+        .into_iter()
+        .filter(|f| !f.path.to_ascii_lowercase().ends_with(".mmd"))
+        .collect();
     let wanted: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
 
     for f in &files {

@@ -139,7 +139,9 @@ impl AppState {
     }
 }
 
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+// 'wasm-unsafe-eval' solo permite compilar WebAssembly (descompresores de Parquet
+// incluidos en nuestro propio bundle); eval de JavaScript sigue prohibido.
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
     img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; \
     worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 

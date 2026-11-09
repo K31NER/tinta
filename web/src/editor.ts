@@ -16,12 +16,18 @@ import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type Doc
 import { openInviteDialog } from "./invite";
 import { h } from "./dom";
 import { askConfirm, askText } from "./ui";
+import { openChartTool } from "./tools/chart";
+import type { ToolContext } from "./tools/common";
+import { DATA_EXT } from "./tools/data";
+import { openDiagramTool } from "./tools/diagram";
+import { openFormulaTool } from "./tools/formula";
 import { icons } from "./icons";
 import { PdfView } from "./pdf";
 import { latexAssist, ProjectSymbols } from "./assist";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|txt|md|bbx|cbx|def|cfg)$/i;
 const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
+const MMD_EXT = /\.mmd$/i;
 const dark = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
 
 const lightHighlight = HighlightStyle.define([
@@ -75,7 +81,19 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     h("div", { class: "sidebar-head outline-head" }, h("p", { class: "section-label" }, "Esquema")),
     outlineList,
   );
-  const editorHost = h("div", { class: "pane-editor" }, h("div", { class: "loading" }, "Cargando…"));
+  const editorHost = h("div", { class: "editor-host" }, h("div", { class: "loading" }, "Cargando…"));
+  const toolBtn = (label: string, title: string, icon: string, run: () => void) => {
+    const b = h("button", { class: "tool-btn", title, onclick: run });
+    b.innerHTML = `<span class="tool-ico">${icon}</span>`;
+    b.append(label);
+    return b;
+  };
+  const toolbar = h("div", { class: "editor-tools" },
+    toolBtn("Fórmula", "Escribir una fórmula con vista previa (paleta de símbolos)", "∑", () => void openFormulaTool(toolCtx)),
+    toolBtn("Gráfica", "Crear una gráfica a partir de CSV, JSON, Excel o Parquet", "▥", () => void openChartTool(toolCtx)),
+    toolBtn("Diagrama", "Dibujar un diagrama de flujo, secuencia, estados… (sintaxis Mermaid)", "◇", () => void openDiagramTool(toolCtx)),
+  );
+  const editorPane = h("div", { class: "pane-editor" }, toolbar, editorHost);
   const problems = h("div", { class: "problems" });
   const pages = h("span", {}, "");
   const pdf = new PdfView();
@@ -110,7 +128,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     ),
     h("div", { class: "panes" },
       sidebar,
-      editorHost,
+      editorPane,
       h("section", { class: "pane-preview" },
         h("div", { class: "preview-bar" },
           pages,
@@ -359,12 +377,53 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const closed = new Set<string>();
   let knownFiles = new Set<string>();
 
+  let mainPath: string | null = null;
+
+  // ── Herramientas (fórmulas, gráficas, diagramas) ──
+  const toolCtx: ToolContext = {
+    project,
+    selection: () => {
+      if (!session) return "";
+      const r = view.state.selection.main;
+      return view.state.sliceDoc(r.from, r.to);
+    },
+    insert: (text) => {
+      if (!session || !TEXT_EXT.test(currentPath)) { setStatus("Abre un archivo .tex para insertar ahí", "err"); return; }
+      const r = view.state.selection.main;
+      const lineStart = view.state.doc.lineAt(r.from).from;
+      // Los bloques (figure, ecuaciones) empiezan en su propia línea.
+      const block = /^\\(begin|\[)/.test(text);
+      const prefix = block && r.from > lineStart && view.state.sliceDoc(lineStart, r.from).trim() ? "\n" : "";
+      view.dispatch({ changes: { from: r.from, to: r.to, insert: prefix + text }, selection: { anchor: r.from + prefix.length + text.length }, scrollIntoView: true, userEvent: "input" });
+      view.focus();
+    },
+    files: async () => (await listFiles(project)).files.map((f) => f.path),
+    ensurePreamble: async (lines) => {
+      const main = mainPath;
+      if (!main) return [];
+      const live = session && currentPath === main;
+      const text = live ? view.state.doc.toString() : await (await fetch(fileUrl(project, main))).text();
+      const at = text.indexOf("\\begin{document}");
+      if (at < 0) return [];
+      const preamble = text.slice(0, at).replace(/(^|[^\\])%.*$/gm, "$1");
+      const missing = lines.filter((l) => !l.test.test(preamble)).map((l) => l.line);
+      if (!missing.length) return [];
+      const insert = missing.join("\n") + "\n";
+      if (live) view.dispatch({ changes: { from: at, insert }, userEvent: "input" });
+      else await putFile(project, main, text.slice(0, at) + insert + text.slice(at), true);
+      return missing;
+    },
+    status: (msg, kind = "ok") => setStatus(msg, kind),
+    refreshFiles: () => refreshFiles(),
+  };
+
   const markActive = () => {
     for (const b of fileList.querySelectorAll<HTMLElement>("button[data-path]")) b.classList.toggle("active", b.dataset.path === currentPath);
   };
 
   const renderFiles = (files: FileEntry[], main: string | null, dirs: string[] = []) => {
-    const shown = files.filter((f) => TEXT_EXT.test(f.path) || IMG_EXT.test(f.path)).map((f) => f.path);
+    mainPath = main;
+    const shown = files.filter((f) => TEXT_EXT.test(f.path) || IMG_EXT.test(f.path) || MMD_EXT.test(f.path) || DATA_EXT.test(f.path)).map((f) => f.path);
     knownFiles = new Set(shown);
     const tree: Dir = { dirs: new Map(), files: [] };
     for (const dir of dirs) {
@@ -407,8 +466,12 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         return li;
       }),
       ...d.files.sort((a, b) => (a === main ? -1 : b === main ? 1 : byName(a, b))).map((path) => {
-        const b = h("button", { "data-path": path, title: path, onclick: () => void openFile(path) },
-          TEXT_EXT.test(path) ? icons.file() : icons.image(), h("span", {}, path.slice(prefix.length)));
+        const isTool = MMD_EXT.test(path) || (DATA_EXT.test(path) && !TEXT_EXT.test(path));
+        const b = h("button", {
+          "data-path": path,
+          title: MMD_EXT.test(path) ? `${path} · clic para editar el diagrama` : isTool ? `${path} · clic para hacer una gráfica` : path,
+          onclick: () => void (MMD_EXT.test(path) ? openDiagramTool(toolCtx, path) : isTool ? openChartTool(toolCtx, path) : openFile(path)),
+        }, MMD_EXT.test(path) ? icons.diagram() : isTool ? icons.table() : TEXT_EXT.test(path) ? icons.file() : icons.image(), h("span", {}, path.slice(prefix.length)));
         if (path === main) b.append(h("span", { class: "main-badge" }, "main"));
         return h("li", {}, b);
       }),

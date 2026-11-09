@@ -151,6 +151,9 @@ impl Compiler {
         let mut log = String::from_utf8_lossy(&output.stdout).into_owned();
         log.push_str(&String::from_utf8_lossy(&output.stderr));
         let mut diagnostics = logparse::parse(&log);
+        // Tectonic repite los avisos en cada pasada de TeX.
+        let mut seen = std::collections::HashSet::new();
+        diagnostics.retain(|d| seen.insert(format!("{:?}|{:?}|{:?}|{}", d.severity, d.file, d.line, d.message)));
         // Avisos de LaTeX que solo quedan en el .log (no en la salida de Tectonic).
         let tex_log = out_dir.join(format!("{}.log", main.trim_end_matches(".tex")));
         if let Ok(bytes) = std::fs::read(&tex_log) {

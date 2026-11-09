@@ -64,3 +64,26 @@ fn reports_line_numbers() {
     let v = check_source("a.tex", "uno\ndos\n\\input{../x}\n");
     assert!(v.iter().all(|v| v.line == 3), "{v:?}");
 }
+
+#[test]
+fn rejects_reading_binaries_as_tex() {
+    // Un binario no se analiza: no puede leerse como código TeX.
+    bad(r"\input{figuras/foto.png}");
+    bad(r"\input figuras/foto.PNG");
+    bad(r"\include{anexo.pdf}");
+    bad(r"\lstinputlisting{datos/archivo.zip}");
+    bad(r"\import{figuras/}{foto.jpg}");
+    // Usarlos como imagen sigue permitido.
+    ok(r"\includegraphics{figuras/foto.png}\includegraphics[page=2]{anexo.pdf}");
+}
+
+#[test]
+fn allows_generated_charts() {
+    // Lo que genera la herramienta de gráficas (sin claves /pgf/… que parezcan rutas).
+    ok(r"\begin{tikzpicture}\definecolor{tinta0}{HTML}{4E79A7}
+\begin{axis}[width=\linewidth, yticklabel={\pgfmathprintnumber[fixed, 1000 sep={\,}]{\tick}},
+  legend style={at={(0.5,-0.18)}, anchor=north, legend columns=-1, draw=none, column sep=6pt}]
+\addplot[draw=tinta0, fill=tinta0!85] coordinates {(0,5) (1,7)} \closedcycle;
+\end{axis}\end{tikzpicture}
+\begin{figure}[htbp]\centering\input{figuras/ventas.tex}\caption{x}\label{fig:ventas}\end{figure}");
+}
