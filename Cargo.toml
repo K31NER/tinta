@@ -11,11 +11,13 @@ directories = "6.0.0"
 dunce = "1.0.5"
 futures-util = "0.3.34"
 mime_guess = "2.0.5"
+notify = "8.2.2"
 open = "5.4.5"
 regex = "1.13.1"
 rust-embed = "8.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+similar = "3.2.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 toml = "1.2.1"
@@ -26,6 +28,7 @@ yrs = { version = "0.28.1", features = ["sync"] }
 
 [dev-dependencies]
 futures-util = "0.3.34"
+notify = "8.2.2"
 serde_json = "1.0.154"
 tempfile = "3.27.0"
 tokio-tungstenite = "0.30.0"

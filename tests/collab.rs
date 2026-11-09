@@ -1,110 +1,16 @@
 //! Colaboración real por WebSocket con dos clientes `yrs`.
 
+mod common;
+
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
-use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::Message as WsMsg;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
-use yrs::encoding::read::Cursor;
-use yrs::sync::{Awareness, Message, MessageReader, SyncMessage};
-use yrs::updates::decoder::{Decode, DecoderV1};
-use yrs::updates::encoder::Encode;
-use yrs::{Doc, GetString, ReadTxn, Text, Transact, Update};
-
-use tinta::config::Config;
-use tinta::{paths, projects, server};
-
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-async fn start() -> (tempfile::TempDir, u16, std::path::PathBuf) {
-    let t = tempfile::tempdir().unwrap();
-    let root = paths::canonical(t.path()).unwrap();
-    let proj = projects::create(&root, "p").unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let cfg = Config { dir: root, port, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
-    let app = server::local_router(server::build_state(cfg).unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (t, port, proj)
-}
-
-struct Client {
-    doc: Doc,
-    awareness: Awareness,
-    ws: Ws,
-    saw_remote_awareness: bool,
-}
-
-impl Client {
-    async fn connect(port: u16, origin: Option<&str>) -> Result<Self, String> {
-        let mut req = format!("ws://127.0.0.1:{port}/ws/doc/p/main.tex").into_client_request().unwrap();
-        if let Some(o) = origin {
-            req.headers_mut().insert("origin", o.parse().unwrap());
-        }
-        let (ws, _) = tokio_tungstenite::connect_async(req).await.map_err(|e| e.to_string())?;
-        let doc = Doc::new();
-        doc.get_or_insert_text("content");
-        let mut c = Self { awareness: Awareness::new(doc.clone()), doc, ws, saw_remote_awareness: false };
-        let sv = c.doc.transact().state_vector();
-        c.send(Message::Sync(SyncMessage::SyncStep1(sv))).await;
-        Ok(c)
-    }
-
-    async fn send(&mut self, m: Message) {
-        self.ws.send(WsMsg::Binary(m.encode_v1().into())).await.unwrap();
-    }
-
-    fn text(&self) -> String {
-        let t = self.doc.get_or_insert_text("content");
-        t.get_string(&self.doc.transact())
-    }
-
-    async fn insert(&mut self, idx: u32, s: &str) {
-        let t = self.doc.get_or_insert_text("content");
-        let u = {
-            let mut txn = self.doc.transact_mut();
-            t.insert(&mut txn, idx, s);
-            txn.encode_update_v1()
-        };
-        self.send(Message::Sync(SyncMessage::Update(u))).await;
-    }
-
-    /// Procesa mensajes hasta que `cond` se cumpla o pase el tiempo.
-    async fn pump_until(&mut self, cond: impl Fn(&Self) -> bool) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !cond(self) {
-            let Ok(Some(Ok(msg))) = tokio::time::timeout_at(deadline, self.ws.next()).await else { return false };
-            let WsMsg::Binary(data) = msg else { continue };
-            let mut dec = DecoderV1::new(Cursor::new(&data));
-            let msgs: Vec<_> = MessageReader::new(&mut dec).map(|m| m.unwrap()).collect();
-            for m in msgs {
-                match m {
-                    Message::Sync(SyncMessage::SyncStep1(sv)) => {
-                        let u = self.doc.transact().encode_state_as_update_v1(&sv);
-                        self.send(Message::Sync(SyncMessage::SyncStep2(u))).await;
-                    }
-                    Message::Sync(SyncMessage::SyncStep2(u)) | Message::Sync(SyncMessage::Update(u)) => {
-                        self.doc.transact_mut().apply_update(Update::decode_v1(&u).unwrap()).unwrap();
-                    }
-                    Message::Awareness(u) => {
-                        if u.clients.keys().any(|id| *id != self.awareness.client_id()) {
-                            self.saw_remote_awareness = true;
-                        }
-                        self.awareness.apply_update(u).unwrap();
-                    }
-                    _ => {}
-                }
-            }
-        }
-        true
-    }
-}
+use common::{Client, start};
+use yrs::sync::Message;
 
 #[tokio::test]
 async fn two_clients_sync_and_save_to_disk() {
-    let (_t, port, proj) = start().await;
+    let srv = start().await;
+    let (port, proj) = (srv.port, srv.proj.clone());
     let origin = format!("http://127.0.0.1:{port}");
 
     let mut a = Client::connect(port, Some(&origin)).await.unwrap();
@@ -146,7 +52,7 @@ async fn two_clients_sync_and_save_to_disk() {
 
 #[tokio::test]
 async fn websocket_requires_local_origin() {
-    let (_t, port, _proj) = start().await;
-    assert!(Client::connect(port, Some("https://evil.example")).await.is_err());
-    assert!(Client::connect(port, None).await.is_err());
+    let srv = start().await;
+    assert!(Client::connect(srv.port, Some("https://evil.example")).await.is_err());
+    assert!(Client::connect(srv.port, None).await.is_err());
 }

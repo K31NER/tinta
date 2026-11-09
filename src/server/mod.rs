@@ -102,6 +102,13 @@ pub async fn run(cfg: Config, open_browser: bool) -> Result<()> {
         }
     }
     let collab = state.collab.clone();
+    let _watcher = match crate::collab::watch::spawn(state.root.clone(), collab.clone()) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("Aviso: no se pudo vigilar la carpeta de proyectos ({e}); los cambios externos no se reflejarán.");
+            None
+        }
+    };
     axum::serve(listener, local_router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

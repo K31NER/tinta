@@ -2,6 +2,7 @@
 //! (estado de compilación), ambos sobre WebSocket.
 
 pub mod room;
+pub mod watch;
 pub mod ws;
 
 use std::collections::HashMap;
@@ -76,6 +77,10 @@ impl Collab {
         hubs.insert(dir.to_path_buf(), hub.clone());
         tokio::spawn(compile_loop(Arc::downgrade(&hub), self.compiler.clone()));
         hub
+    }
+
+    pub fn hub_if_exists(&self, dir: &Path) -> Option<Arc<ProjectHub>> {
+        self.hubs.lock().unwrap().get(dir).cloned()
     }
 
     /// Salas abiertas (para el vigilante de disco).

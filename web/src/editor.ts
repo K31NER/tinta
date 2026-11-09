@@ -198,7 +198,17 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     if (ev.type === "compiling") setStatus("Compilando…", "busy");
     else if (ev.type === "compiled") void showResult(ev.result as CompileResult);
     else if (ev.type === "error") setStatus(ev.message, "err");
+    else if (ev.type === "files_changed") void refreshFiles();
+    else if (ev.type === "external_change") setStatus(`${ev.path} cambió en disco · actualizado`, "ok");
   }, (up) => { eventsUp = up; });
+
+  const refreshFiles = async () => {
+    try {
+      const { files, main } = await listFiles(project);
+      renderFiles(files, main);
+      for (const b of fileList.querySelectorAll("button")) b.classList.toggle("active", b.dataset.path === currentPath);
+    } catch { /* se reintenta en el próximo evento */ }
+  };
 
   // ── Archivos ──
   const renderFiles = (files: FileEntry[], main: string | null) => {
