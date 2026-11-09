@@ -95,6 +95,26 @@ pub fn list_tree(project: &Path) -> Result<(Vec<FileEntry>, Vec<String>)> {
     Ok((out, dirs))
 }
 
+/// Empaqueta el proyecto en un .zip (sin archivos ocultos ni `.tinta/`), dentro
+/// de una carpeta con el nombre del proyecto. Se puede volver a importar.
+pub fn export_zip(project: &Path, name: &str) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(0o644);
+    let (files, dirs) = list_tree(project)?;
+    for d in dirs {
+        zip.add_directory(format!("{name}/{d}/"), opts)?;
+    }
+    for f in files {
+        let data = std::fs::read(project.join(&f.path)).with_context(|| f.path.clone())?;
+        zip.start_file(format!("{name}/{}", f.path), opts)?;
+        zip.write_all(&data)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
 /// Crea una carpeta (y sus padres) dentro del proyecto.
 pub fn create_folder(project: &Path, rel: &str) -> Result<String> {
     let rel = rel.trim().replace('\\', "/");

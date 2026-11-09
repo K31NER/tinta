@@ -10,12 +10,13 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
@@ -36,8 +37,54 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Qué puede hacer quien entra con una invitación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Solo ver el código y el PDF.
+    View,
+    /// Ver, editar, subir archivos y compilar.
+    #[default]
+    Edit,
+    /// Todo lo anterior y además clonar (descargar el proyecto en .zip).
+    Full,
+}
+
+impl Role {
+    fn to_u8(self) -> u8 {
+        match self { Role::View => 0, Role::Edit => 1, Role::Full => 2 }
+    }
+    fn from_u8(v: u8) -> Self {
+        match v { 0 => Role::View, 2 => Role::Full, _ => Role::Edit }
+    }
+    pub fn can_edit(self) -> bool {
+        self != Role::View
+    }
+    pub fn can_clone(self) -> bool {
+        self == Role::Full
+    }
+}
+
+/// Rol compartido entre la invitación y sus sesiones: cambiarlo afecta al
+/// instante a quienes ya entraron (incluidas sus conexiones abiertas).
+#[derive(Clone, Debug)]
+pub struct SharedRole(Arc<AtomicU8>);
+
+impl SharedRole {
+    pub fn new(r: Role) -> Self {
+        Self(Arc::new(AtomicU8::new(r.to_u8())))
+    }
+    pub fn get(&self) -> Role {
+        Role::from_u8(self.0.load(Ordering::SeqCst))
+    }
+    fn set(&self, r: Role) {
+        self.0.store(r.to_u8(), Ordering::SeqCst);
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InviteInfo {
+    pub role: Role,
     pub id: String,
     pub project: String,
     pub created: u64,
@@ -52,6 +99,7 @@ struct Invite {
     project: String,
     dir: PathBuf,
     created: u64,
+    role: SharedRole,
     cancel: CancellationToken,
 }
 
@@ -63,6 +111,8 @@ pub struct RemoteSession {
     pub invite_id: String,
     /// Identifica la sesión (hash de su cookie) para guardar su nombre.
     pub key: [u8; 32],
+    /// Rol de la invitación (puede cambiar mientras la sesión está abierta).
+    pub role: SharedRole,
     /// Se cancela al revocar la invitación o cerrar el túnel.
     pub cancel: CancellationToken,
 }
@@ -82,10 +132,17 @@ struct Inner {
 
 impl Invites {
     /// Crea una invitación para un proyecto. Devuelve (id, token en claro).
-    pub fn create(&self, project: &str, dir: PathBuf) -> (String, String) {
+    pub fn create(&self, project: &str, dir: PathBuf, role: Role) -> (String, String) {
         let token = random_token();
         let id = random_token()[..12].to_string();
-        let inv = Invite { id: id.clone(), project: project.to_string(), dir, created: now(), cancel: CancellationToken::new() };
+        let inv = Invite {
+            id: id.clone(),
+            project: project.to_string(),
+            dir,
+            created: now(),
+            role: SharedRole::new(role),
+            cancel: CancellationToken::new(),
+        };
         self.inner.lock().unwrap().invites.insert(hash(&token), inv);
         (id, token)
     }
@@ -106,6 +163,7 @@ impl Invites {
             dir: inv.dir.clone(),
             invite_id: inv.id.clone(),
             key: hash(&st),
+            role: inv.role.clone(),
             cancel: inv.cancel.child_token(),
         };
         inner.sessions.insert(session.key, session.clone());
@@ -128,6 +186,7 @@ impl Invites {
             .values()
             .filter(|i| !i.cancel.is_cancelled() && project.is_none_or(|p| p == i.project))
             .map(|i| InviteInfo {
+                role: i.role.get(),
                 id: i.id.clone(),
                 project: i.project.clone(),
                 created: i.created,
@@ -159,6 +218,18 @@ impl Invites {
         let Inner { sessions, names, .. } = &mut *inner;
         names.retain(|k, _| sessions.contains_key(k));
         true
+    }
+
+    /// Cambia el rol de una invitación (y de todas sus sesiones abiertas).
+    pub fn set_role(&self, id: &str, role: Role) -> bool {
+        let inner = self.inner.lock().unwrap();
+        match inner.invites.values().find(|i| i.id == id) {
+            Some(i) => {
+                i.role.set(role);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Guarda el nombre que se puso un invitado (se muestra a quien lo invitó).

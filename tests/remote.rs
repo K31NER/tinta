@@ -30,7 +30,7 @@ fn tokens_are_long_random_and_url_safe() {
 #[test]
 fn invite_lifecycle() {
     let inv = Invites::default();
-    let (id, token) = inv.create("tesis", "/x/tesis".into());
+    let (id, token) = inv.create("tesis", "/x/tesis".into(), tinta::remote::Role::Edit);
     assert!(inv.redeem("no-es-un-token").is_none());
     assert!(inv.redeem(&random_token()).is_none());
 
@@ -51,8 +51,8 @@ fn invite_lifecycle() {
 #[test]
 fn revoke_all_kills_everything() {
     let inv = Invites::default();
-    let (_, t1) = inv.create("a", "/a".into());
-    let (_, t2) = inv.create("b", "/b".into());
+    let (_, t1) = inv.create("a", "/a".into(), tinta::remote::Role::Edit);
+    let (_, t2) = inv.create("b", "/b".into(), tinta::remote::Role::Edit);
     let (s1, _) = inv.redeem(&t1).unwrap();
     inv.revoke_all();
     assert!(inv.session(&s1).is_none());
@@ -100,7 +100,7 @@ async fn remote_router_enforces_invites() {
     let (_t, st) = state();
     let app = server::remote_router(st.clone());
     let dir = paths::project_dir(&st.root, "tesis").unwrap();
-    let (id, token) = st.invites.create("tesis", dir);
+    let (id, token) = st.invites.create("tesis", dir, tinta::remote::Role::Edit);
 
     // Host distinto al del túnel
     let r = app.clone().oneshot(Request::builder().uri("/api/me").header("host", "127.0.0.1:4646").body(Body::empty()).unwrap()).await.unwrap();
@@ -188,7 +188,7 @@ async fn revoking_closes_open_websockets() {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let dir = paths::project_dir(&st.root, "tesis").unwrap();
-    let (id, token) = st.invites.create("tesis", dir);
+    let (id, token) = st.invites.create("tesis", dir, tinta::remote::Role::Edit);
     let (session, _) = st.invites.redeem(&token).unwrap();
 
     let mut req = format!("ws://127.0.0.1:{port}/ws/doc/tesis/main.tex").into_client_request().unwrap();
@@ -232,7 +232,7 @@ async fn guests_cannot_rename_or_delete_projects() {
 async fn guest_setup() -> (tempfile::TempDir, Shared, String) {
     let (t, st) = state();
     let dir = paths::project_dir(&st.root, "tesis").unwrap();
-    let (_id, token) = st.invites.create("tesis", dir);
+    let (_id, token) = st.invites.create("tesis", dir, tinta::remote::Role::Edit);
     let (session, _) = st.invites.redeem(&token).unwrap();
     (t, st, session)
 }

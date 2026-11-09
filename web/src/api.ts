@@ -61,8 +61,19 @@ export async function fetchPdf(name: string): Promise<ArrayBuffer | null> {
   return (await check(res)).arrayBuffer();
 }
 
-export interface Me { role: "local" | "remote"; project?: string; name?: string }
-export interface InviteInfo { id: string; project: string; created: number; sessions: number; people: string[] }
+/** Rol de un invitado: solo ver; editor; completo (ver, editar y clonar). */
+export type Access = "view" | "edit" | "full";
+export interface Me { role: "local" | "remote"; project?: string; name?: string; access?: Access }
+export interface InviteInfo { id: string; project: string; created: number; sessions: number; people: string[]; role: Access }
+
+/** Descarga del proyecto en .zip (exportar, o «Clonar» para invitados con rol completo). */
+export const exportUrl = (name: string) => `${p(name)}/export`;
+
+export async function setInviteRole(id: string, role: Access): Promise<void> {
+  await check(await fetch(`/api/invites/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ role }),
+  }));
+}
 
 /** El invitado le dice al servidor cómo se llama (lo ve quien lo invitó). */
 export async function setMyName(name: string): Promise<void> {
@@ -77,8 +88,10 @@ export async function listInvites(name: string): Promise<{ invites: InviteInfo[]
   return (await check(await fetch(`${p(name)}/invites`))).json();
 }
 
-export async function createInvite(name: string): Promise<{ id: string; url: string }> {
-  return (await check(await fetch(`${p(name)}/invites`, { method: "POST" }))).json();
+export async function createInvite(name: string, role: Access = "edit"): Promise<{ id: string; url: string }> {
+  return (await check(await fetch(`${p(name)}/invites`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role }),
+  }))).json();
 }
 
 export async function revokeInvite(id: string): Promise<void> {

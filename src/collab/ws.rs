@@ -18,7 +18,15 @@ use super::{Collab, ProjectHub, Room};
 
 /// Atiende a un cliente de una sala hasta que se desconecta.
 /// `stop` se cancela al revocar la invitación (remotos) o al cerrar Tinta.
-pub async fn serve_doc(collab: Arc<Collab>, room: Arc<Room>, socket: WebSocket, stop: CancellationToken) {
+/// `role`: para invitados, su rol (se consulta en cada mensaje: si es «solo ver»,
+/// sus cambios al documento se ignoran). `None` para el usuario local.
+pub async fn serve_doc(
+    collab: Arc<Collab>,
+    room: Arc<Room>,
+    socket: WebSocket,
+    stop: CancellationToken,
+    role: Option<crate::remote::SharedRole>,
+) {
     let (mut sink, mut stream) = socket.split();
     // Suscribirse ANTES de enviar el estado inicial para no perder cambios.
     let mut rx = room.tx.subscribe();
@@ -47,7 +55,7 @@ pub async fn serve_doc(collab: Arc<Collab>, room: Arc<Room>, socket: WebSocket, 
         tokio::select! {
             _ = stop.cancelled() => { let _ = sink.send(WsMessage::Close(None)).await; break; }
             incoming = stream.next() => match incoming {
-                Some(Ok(WsMessage::Binary(data))) => match handle(&room, &data, &mut my_clients) {
+                Some(Ok(WsMessage::Binary(data))) => match handle(&room, &data, &mut my_clients, role.as_ref().is_none_or(|r| r.get().can_edit())) {
                     Ok(replies) => {
                         for r in replies {
                             if sink.send(WsMessage::Binary(r.into())).await.is_err() { ok = false; break; }
@@ -86,7 +94,7 @@ pub async fn serve_doc(collab: Arc<Collab>, room: Arc<Room>, socket: WebSocket, 
 }
 
 /// Procesa un frame del cliente. Devuelve las respuestas para ese cliente.
-fn handle(room: &Room, data: &[u8], my_clients: &mut HashSet<ClientID>) -> Result<Vec<Vec<u8>>, String> {
+fn handle(room: &Room, data: &[u8], my_clients: &mut HashSet<ClientID>, writable: bool) -> Result<Vec<Vec<u8>>, String> {
     let mut decoder = DecoderV1::new(Cursor::new(data));
     let reader = MessageReader::new(&mut decoder);
     let mut replies = Vec::new();
@@ -97,6 +105,9 @@ fn handle(room: &Room, data: &[u8], my_clients: &mut HashSet<ClientID>) -> Resul
                 let doc = room.doc();
                 let update = doc.transact().encode_state_as_update_v1(&sv);
                 replies.push(Message::Sync(SyncMessage::SyncStep2(update)).encode_v1());
+            }
+            Message::Sync(SyncMessage::SyncStep2(_)) | Message::Sync(SyncMessage::Update(_)) if !writable => {
+                // Invitado de «solo ver»: sus cambios no se aplican.
             }
             Message::Sync(SyncMessage::SyncStep2(u)) | Message::Sync(SyncMessage::Update(u)) => {
                 let update = Update::decode_v1(&u).map_err(|e| e.to_string())?;

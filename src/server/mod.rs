@@ -217,8 +217,26 @@ async fn remote_guard(State(st): State<Shared>, mut req: Request, next: Next) ->
     if !remote_path_ok(&path, &session.project) {
         return (StatusCode::FORBIDDEN, "Esta invitación no da acceso a esa ruta").into_response();
     }
+    if !role_allows(session.role.get(), req.method(), &path) {
+        return (StatusCode::FORBIDDEN, "Tu invitación no te da permiso para esto").into_response();
+    }
     req.extensions_mut().insert(Access::Remote(session));
     next.run(req).await
+}
+
+/// Qué permite cada rol (además de la lista blanca de rutas):
+/// - «solo ver»: solo lecturas (y ponerse nombre); el WebSocket del documento
+///   ignora sus cambios.
+/// - «editor»: todo menos clonar.
+/// - «completo»: todo, incluido descargar el proyecto en .zip.
+pub fn role_allows(role: crate::remote::Role, method: &Method, path: &str) -> bool {
+    if path.starts_with("/api/projects/") && path.ends_with("/export") {
+        return role.can_clone() && *method == Method::GET;
+    }
+    if path == "/api/me/name" || role.can_edit() {
+        return true;
+    }
+    matches!(*method, Method::GET | Method::HEAD)
 }
 
 /// Lista blanca de rutas para un invitado del proyecto `project`.

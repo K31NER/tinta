@@ -135,6 +135,7 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Ver el PDF en otra ventana | botón ↗ encima del PDF: lectura continua o **presentación** (una página a pantalla completa; ← → o clic para pasar, **P** cambia de modo, **F** pantalla completa). Se actualiza sola al compilar. Mientras está abierta, el editor oculta su vista previa y el código ocupa ese espacio (botón *PDF en otra ventana* arriba para verla igualmente); al cerrarla, vuelve |
 | Ocultar advertencias | *Ocultar advertencias* en el panel de debajo del PDF (los errores se siguen viendo; se recuerda) |
 | Descargar el PDF | botón ⬇ encima del PDF |
+| Exportar el proyecto en `.zip` | **Exportar** en la barra superior, o el botón ⬇ de la tarjeta en la portada |
 | Cambiar tu nombre visible | clic en tu avatar (arriba a la derecha) |
 
 Renombrar archivos se hace en el explorador o Finder: Tinta detecta el cambio.
@@ -178,11 +179,19 @@ El orden de prioridad es:
 
 ## Invitar a alguien
 
-1. Abre el proyecto y pulsa **Invitar** → **Crear enlace de invitación**. Tinta abre un túnel de Cloudflare (tarda unos segundos) y te da un enlace del tipo `https://palabras-al-azar.trycloudflare.com/join/…`.
+1. Abre el proyecto, pulsa **Invitar**, elige los **permisos del enlace** y pulsa **Crear enlace de invitación**. Tinta abre un túnel de Cloudflare (tarda unos segundos) y te da un enlace del tipo `https://palabras-al-azar.trycloudflare.com/join/…`.
 2. Envíaselo a la otra persona por un canal privado. No necesita instalar nada: lo abre en su navegador, escribe su nombre y entra directamente al proyecto.
-3. En la misma ventana ves los enlaces activos y cuántas personas usan cada uno, y puedes **Revocar** cada enlace o **Cerrar túnel**. Quien estuviera dentro se desconecta en el acto y ve el aviso «La sesión terminó».
+3. En la misma ventana ves los enlaces activos y quién entró con cada uno. Puedes **cambiar sus permisos** (se aplica al instante, incluso a quien ya está dentro), **Revocar** cada enlace o **Cerrar túnel**. Quien estuviera dentro se desconecta en el acto y ve el aviso «La sesión terminó».
 
-Cada enlace nuevo es distinto. El invitado solo ve y edita **ese proyecto**: no puede ver tus otros proyectos, crear proyectos, invitar a otros ni tocar el túnel. Lo que escribe se guarda en tu disco.
+Hay tres niveles de permisos:
+
+| Permiso | Qué puede hacer el invitado |
+|---|---|
+| **Solo ver** | Ver el código y el PDF. No puede escribir, subir, borrar ni compilar (el servidor rechaza sus cambios aunque los intente enviar). |
+| **Editor** | Ver, editar, subir imágenes y compilar. Es el nivel por defecto. |
+| **Completo** | Lo mismo que editor y, además, **Clonar**: descargar una copia del proyecto en `.zip`, que puede importar en su propio Tinta o en Overleaf. |
+
+Cada enlace nuevo es distinto. El invitado solo accede a **ese proyecto**: no puede ver tus otros proyectos, crear proyectos, invitar a otros ni tocar el túnel. Lo que escribe se guarda en tu disco.
 
 ## Seguridad
 

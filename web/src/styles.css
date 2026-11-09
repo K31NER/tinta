@@ -305,6 +305,14 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc
 
 /* ───────── Invitados y ventanas modales ───────── */
 .guest-brand { display: inline-flex; align-items: center; gap: 8px; padding: 4px 8px; color: var(--muted); }
+.workspace.read-only .needs-edit, .workspace.read-only .row-del { display: none !important; }
+.segmented { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--border); }
+.segmented .seg { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 7px; cursor: pointer; transition: background .15s, color .15s; }
+.segmented .seg:hover { color: var(--text); }
+.segmented .seg.on { background: var(--bg-elev); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
+.role-desc { margin: 6px 0 14px; }
+.invite-create { margin-bottom: 14px; }
+.role-select { width: auto; padding: 4px 8px; font-size: 12.5px; height: auto; }
 .guest-badge { font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 2px 8px; margin-left: 4px; }
 .modal {
   width: min(520px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 16px; padding: 22px 24px;

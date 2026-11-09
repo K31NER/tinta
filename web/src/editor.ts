@@ -8,7 +8,7 @@ import { tags as t } from "@lezer/highlight";
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
-  compile, createFolder, deleteEntry, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
+  compile, createFolder, deleteEntry, exportUrl, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
   type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
@@ -72,6 +72,10 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   }
   const me = localUser(who.name);
   if (role === "remote") void setMyName(me.name);
+  // Permisos: local = todo; invitado = según su enlace (solo ver / editor / completo).
+  const access = role === "local" ? "full" : (who.access ?? "edit");
+  const canEdit = access !== "view";
+  const ACCESS_LABEL = { view: "Solo ver", edit: "Editor", full: "Completo" } as const;
 
   // ── Estructura ──
   const statusPill = h("span", { class: "status-pill" });
@@ -137,12 +141,12 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const sidebar = h("aside", { class: "sidebar" },
     h("div", { class: "sidebar-head" },
       h("p", { class: "section-label" }, "Archivos"),
-      h("button", { class: "btn ghost", title: "Nuevo archivo", onclick: () => void newFile() }, icons.newFile()),
-      h("button", { class: "btn ghost", title: "Nueva carpeta", onclick: () => void newFolder() }, icons.newFolder()),
-      h("button", { class: "btn ghost", title: "Subir imágenes", onclick: () => uploadInput.click() }, icons.upload()),
+      h("button", { class: "btn ghost needs-edit", title: "Nuevo archivo", onclick: () => void newFile() }, icons.newFile()),
+      h("button", { class: "btn ghost needs-edit", title: "Nueva carpeta", onclick: () => void newFolder() }, icons.newFolder()),
+      h("button", { class: "btn ghost needs-edit", title: "Subir imágenes", onclick: () => uploadInput.click() }, icons.upload()),
     ),
     targetBar, fileList, uploadInput,
-    h("p", { class: "sidebar-hint" }, "Arrastra aquí imágenes para subirlas."),
+    h("p", { class: "sidebar-hint needs-edit" }, "Arrastra aquí imágenes para subirlas."),
     h("div", { class: "sidebar-head outline-head" }, h("p", { class: "section-label" }, "Esquema")),
     outlineList,
   );
@@ -153,7 +157,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     b.append(label);
     return b;
   };
-  const toolbar = h("div", { class: "editor-tools" },
+  const toolbar = h("div", { class: "editor-tools needs-edit" },
     toolBtn("Fórmula", "Escribir una fórmula con vista previa (paleta de símbolos)", "∑", () => void openFormulaTool(toolCtx)),
     toolBtn("Gráfica", "Crear una gráfica a partir de CSV, JSON, Excel o Parquet", "▥", () => void openChartTool(toolCtx)),
     toolBtn("Diagrama", "Dibujar un diagrama de flujo, secuencia, estados… (sintaxis Mermaid)", "◇", () => void openDiagramTool(toolCtx)),
@@ -174,7 +178,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   pdf.onWords = (w) => { wordCount = w; renderPages(); };
   const pdfUrl = `/api/projects/${encodeURIComponent(project)}/pdf`;
 
-  root.replaceChildren(h("div", { class: "workspace" },
+  root.replaceChildren(h("div", { class: `workspace${canEdit ? "" : " read-only"}` },
     h("header", { class: "topbar" },
       role === "local"
         ? h("nav", { class: "crumbs" },
@@ -185,11 +189,17 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
             h("span", { class: "guest-brand" }, icons.logo(), "Tinta"),
             h("span", { class: "sep" }, "/"),
             h("span", { class: "project-name" }, project),
-            h("span", { class: "guest-badge" }, "Invitado")),
+            h("span", { class: "guest-badge", title: "Tus permisos en este proyecto" }, `Invitado · ${ACCESS_LABEL[access]}`)),
       h("span", { class: "spacer" }),
       presence, connDot, statusPill, previewBackBtn,
+      access === "full"
+        ? h("a", {
+            class: "btn", href: exportUrl(project), download: `${project}.zip`,
+            title: role === "local" ? "Descargar el proyecto completo en .zip" : "Descargar una copia del proyecto en .zip (se puede importar en Tinta u Overleaf)",
+          }, icons.download(), role === "local" ? "Exportar" : "Clonar")
+        : null,
       role === "local" ? h("button", { class: "btn", onclick: () => openInviteDialog(project) }, icons.share(), "Invitar") : null,
-      compileBtn,
+      canEdit ? compileBtn : null,
     ),
     h("div", { class: "panes" },
       sidebar,
@@ -271,6 +281,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         StreamLanguage.define(stex),
         editorTheme(dark()),
         EditorView.lineWrapping,
+        EditorState.readOnly.of(!canEdit),
+        EditorView.editable.of(canEdit),
         yCollab(s.text, s.provider.awareness, { undoManager }),
         latexAssist(sym),
         EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) { markOutline(); scheduleFollow(); } }),
@@ -454,7 +466,15 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     if (ended) return;
     let status = 0;
     try { status = (await fetch("/api/me", { cache: "no-store" })).status; } catch { status = 0; }
-    if (status === 200 || ended) return;
+    if (ended) return;
+    if (status === 200) {
+      // ¿Cambiaron sus permisos? Recargar para aplicar los nuevos.
+      try {
+        const now = await whoAmI();
+        if (now.access && now.access !== access) location.reload();
+      } catch { /* se reintenta */ }
+      return;
+    }
     if (status !== 401 && status !== 403 && status < 500) return;
     ended = true;
     stopEvents();
@@ -465,6 +485,9 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       h("p", { class: "muted" }, "Quien te invitó revocó el enlace o cerró el túnel. Tus cambios ya estaban guardados en su equipo. Pide un enlace nuevo para volver a entrar."),
     )));
   };
+
+  // Invitado: revisar de vez en cuando si cambiaron sus permisos o terminó la sesión.
+  if (role === "remote") window.setInterval(() => void checkAccess(), 8000);
 
   const refreshFiles = async () => {
     try {
@@ -537,6 +560,12 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     const copy = (text: string, what: string) => void navigator.clipboard.writeText(text)
       .then(() => setStatus(`${what} copiado`, "ok"), () => setStatus("No se pudo copiar", "err"));
     const items: Parameters<typeof contextMenu>[2] = [];
+    if (!canEdit) {
+      if (!isDir) items.push({ label: "Abrir", icon: icons.file(), run: () => btn.click() });
+      items.push({ label: "Copiar ruta", icon: icons.copy(), run: () => copy(path, "Ruta") });
+      contextMenu(e.clientX, e.clientY, items);
+      return;
+    }
     if (isDir) {
       items.push({ label: "Usar como destino", icon: icons.folder(), run: () => setTarget(path) });
     } else {
@@ -728,14 +757,14 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   };
 
   uploadInput.addEventListener("change", () => { if (uploadInput.files) void upload(uploadInput.files); uploadInput.value = ""; });
-  sidebar.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); sidebar.classList.add("drop"); } });
+  sidebar.addEventListener("dragover", (e) => { if (canEdit && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); sidebar.classList.add("drop"); } });
   sidebar.addEventListener("dragleave", (e) => { if (!sidebar.contains(e.relatedTarget as Node)) sidebar.classList.remove("drop"); });
   sidebar.addEventListener("drop", (e) => {
     e.preventDefault();
     sidebar.classList.remove("drop");
     // Soltar encima de una carpeta del árbol sube a esa carpeta.
     const folder = (e.target as HTMLElement).closest("li.folder")?.querySelector<HTMLElement>(":scope > button")?.dataset.dir;
-    if (e.dataTransfer?.files.length) void upload(e.dataTransfer.files, folder ?? targetDir);
+    if (canEdit && e.dataTransfer?.files.length) void upload(e.dataTransfer.files, folder ?? targetDir);
   });
 
   // ── SyncTeX ──

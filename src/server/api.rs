@@ -58,7 +58,7 @@ pub fn local_routes() -> Router<Shared> {
         .route("/api/projects/import", post(import_project))
         .route("/api/projects/{name}", axum::routing::patch(rename_project).delete(delete_project))
         .route("/api/projects/{name}/invites", get(list_invites).post(create_invite))
-        .route("/api/invites/{id}", axum::routing::delete(revoke_invite))
+        .route("/api/invites/{id}", axum::routing::delete(revoke_invite).patch(set_invite_role))
         .route("/api/app", get(app_info))
         .route("/api/app/uninstall", post(app_uninstall))
         .route("/api/tunnel", get(tunnel_status))
@@ -76,6 +76,7 @@ pub fn project_routes() -> Router<Shared> {
         .route("/api/projects/{name}/folder", post(create_folder))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
+        .route("/api/projects/{name}/export", get(export_project))
         .route("/api/projects/{name}/symbols", get(project_symbols))
         .route("/api/projects/{name}/synctex/view", get(synctex_view))
         .route("/api/projects/{name}/synctex/edit", get(synctex_edit))
@@ -89,7 +90,7 @@ async fn me(Extension(access): Extension<Access>) -> Json<serde_json::Value> {
             let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
             Json(json!({ "role": "local", "name": name }))
         }
-        Access::Remote(s) => Json(json!({ "role": "remote", "project": s.project })),
+        Access::Remote(s) => Json(json!({ "role": "remote", "project": s.project, "access": s.role.get() })),
     }
 }
 
@@ -128,11 +129,34 @@ async fn list_invites(State(st): State<Shared>, Path(name): Path<String>) -> Api
     Ok(Json(json!({ "invites": st.invites.list(Some(&name)), "tunnel": st.tunnel_url() })))
 }
 
-async fn create_invite(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+#[derive(Deserialize, Default)]
+struct RoleBody {
+    #[serde(default)]
+    role: crate::remote::Role,
+}
+
+async fn create_invite(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    body: Option<Json<RoleBody>>,
+) -> ApiResult<Json<serde_json::Value>> {
     let dir = paths::project_dir(&st.root, &name)?;
+    let role = body.map(|b| b.0.role).unwrap_or_default();
     let base = st.ensure_tunnel().await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
-    let (id, token) = st.invites.create(&name, dir);
+    let (id, token) = st.invites.create(&name, dir, role);
     Ok(Json(json!({ "id": id, "url": format!("{base}/join/{token}") })))
+}
+
+async fn set_invite_role(
+    State(st): State<Shared>,
+    Path(id): Path<String>,
+    Json(body): Json<RoleBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if st.invites.set_role(&id, body.role) {
+        Ok(Json(json!({ "ok": true })))
+    } else {
+        Err(ApiError(StatusCode::NOT_FOUND, "invitación no encontrada".into()))
+    }
 }
 
 async fn revoke_invite(State(st): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
@@ -299,6 +323,10 @@ async fn ws_doc(
     }
     let collab = st.collab.clone();
     let stop = st.stop_token(&access);
+    let role = match &access {
+        Access::Remote(s) => Some(s.role.clone()),
+        Access::Local => None,
+    };
     let room = collab.join(&dir, &path, &full).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(ws
         .max_message_size(st.cfg.max_upload_bytes * 2)
@@ -307,7 +335,7 @@ async fn ws_doc(
             let room = room.clone();
             move |_| collab.leave(&room)
         })
-        .on_upgrade(move |socket| collab::ws::serve_doc(collab, room, socket, stop)))
+        .on_upgrade(move |socket| collab::ws::serve_doc(collab, room, socket, stop, role)))
 }
 
 async fn ws_events(
@@ -338,6 +366,31 @@ async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>, Query(q): Q
             (header::CONTENT_TYPE, "application/pdf".to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
             (header::CONTENT_DISPOSITION, format!("{}; filename=\"{}.pdf\"", if q.download { "attachment" } else { "inline" }, sanitize(&name))),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+/// Descarga el proyecto en .zip (local, o invitado con rol «completo»: «Clonar»).
+async fn export_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Response> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    // Guardar antes lo que se esté editando, para que el .zip esté al día.
+    for room in st.collab.rooms() {
+        if room.path.starts_with(&dir) {
+            let _ = room.save();
+        }
+    }
+    let n = name.clone();
+    let data = tokio::task::spawn_blocking(move || projects::export_zip(&dir, &n))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let utf8: String = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}.zip\"; filename*=UTF-8''{utf8}.zip", sanitize(&name))),
         ],
         data,
     )

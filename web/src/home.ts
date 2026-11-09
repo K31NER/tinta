@@ -1,6 +1,6 @@
 // Vista: lista y creación de proyectos, con favoritos y grupos.
 import {
-  appInfo, createProject, deleteProject, getOrganize, importProject, listProjects, renameProject, saveOrganize, uninstallApp,
+  appInfo, createProject, deleteProject, exportUrl, getOrganize, importProject, listProjects, renameProject, saveOrganize, uninstallApp,
   type Organize,
 } from "./api";
 import { askConfirm, askText, contextMenu, type MenuItem } from "./ui";
@@ -198,6 +198,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
       h("div", { class: "card-actions" },
         h("button", { class: "btn ghost", title: "Grupos", "aria-label": `Grupos de ${p.name}`, onclick: (e: Event) => groupMenu(p.name, e.currentTarget as HTMLElement) }, icons.folder()),
         h("button", { class: "btn ghost", title: "Renombrar", "aria-label": `Renombrar ${p.name}`, onclick: () => void rename(p.name) }, icons.pencil()),
+        h("a", { class: "btn ghost", title: "Exportar en .zip", "aria-label": `Exportar ${p.name} en .zip`, href: exportUrl(p.name), download: `${p.name}.zip` }, icons.download()),
         h("button", { class: "btn ghost del", title: "Eliminar", "aria-label": `Eliminar ${p.name}`, onclick: () => void remove(p.name) }, icons.trash()),
       ),
     );
