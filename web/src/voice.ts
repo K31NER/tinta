@@ -42,7 +42,8 @@ export function unloadVoice(): void {
  * Botón de micrófono: clic para empezar a hablar, clic otra vez para terminar.
  * El texto reconocido se pasa a `insert`.
  */
-export function micButton(insert: (text: string) => void, onError: (msg: string) => void): HTMLElement {
+export function micButton(insert: (text: string) => void, notify: (msg: string, kind: "err" | "busy" | "ok") => void): HTMLElement {
+  const onError = (msg: string) => notify(msg, "err");
   const IDLE_TITLE = "Dictar (clic para hablar, clic otra vez para terminar)";
   const btn = h("button", { class: "ai-mic", type: "button", title: IDLE_TITLE, "aria-label": "Dictar" }, icons.mic()) as HTMLButtonElement;
   let rec: MediaRecorder | null = null;
@@ -76,7 +77,9 @@ export function micButton(insert: (text: string) => void, onError: (msg: string)
       try {
         const pcm = await toPcm16k(new Blob(chunks, { type: chunks[0]?.type }));
         if (pcm.length < 16000 * 0.3) return; // menos de 0,3 s: clic sin querer
+        if (!ready) notify("Descargando el modelo de voz (17 MB), solo la primera vez…", "busy");
         const text = await transcribe(pcm);
+        if (!ready) { ready = true; notify("Modelo de voz listo", "ok"); }
         if (text) insert(text);
         else onError("No entendí nada. Prueba a hablar más cerca del micrófono.");
       } catch (e) {
@@ -89,6 +92,10 @@ export function micButton(insert: (text: string) => void, onError: (msg: string)
     setState("rec", "Escuchando… clic para terminar");
     timer = window.setTimeout(() => rec?.stop(), MAX_SECONDS * 1000);
   };
+
+  // En sistemas sin motor de voz, el botón no aparece.
+  let ready = true;
+  fetch("/api/voice").then((r) => r.json()).then((st) => { btn.hidden = !st.supported; ready = !!st.ready; }).catch(() => {});
 
   btn.addEventListener("click", () => { if (rec) rec.stop(); else void start(); });
   return btn;

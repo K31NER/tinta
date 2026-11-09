@@ -623,11 +623,12 @@ async fn project_symbols(State(st): State<Shared>, Path(name): Path<String>) -> 
 /// ¿Está cargado el modelo de voz? (y su PID, para comprobar que se descarga).
 async fn voice_status(State(st): State<Shared>) -> Json<serde_json::Value> {
     let pid = st.voice.pid();
-    Json(json!({ "loaded": pid.is_some(), "pid": pid }))
+    Json(json!({ "loaded": pid.is_some(), "pid": pid, "ready": st.voice.ready(), "supported": crate::voice::Voice::supported() }))
 }
 
 /// Dictado: audio float32 LE, 16 kHz, mono → texto. Carga Whistle la primera vez.
 async fn voice_transcribe(State(st): State<Shared>, body: axum::body::Bytes) -> ApiResult<Json<serde_json::Value>> {
+    st.voice.prepare().await.map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
     let voice = st.voice.clone();
     let text = tokio::task::spawn_blocking(move || voice.transcribe(&body))
         .await

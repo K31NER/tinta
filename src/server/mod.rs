@@ -74,6 +74,7 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
     let root = paths::canonical(&cfg.dir).map_err(|e| anyhow::anyhow!("{}: {e}", cfg.dir.display()))?;
     let port = cfg.port;
     let settings_path = crate::ai::default_settings_path(&root);
+    let voice_dir = settings_path.parent().map(|d| d.join("whistle")).unwrap_or_else(|| root.join(".tinta-whistle"));
     Ok(Arc::new(AppState {
         collab: Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check))),
         local_hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
@@ -81,7 +82,7 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
         cfg,
         invites: Invites::default(),
         settings: crate::ai::Store::new(settings_path),
-        voice: Default::default(),
+        voice: crate::voice::Voice::new(voice_dir),
         tunnel: tokio::sync::Mutex::new(None),
         public_host: RwLock::new(None),
         remote_port: AtomicU16::new(0),

@@ -174,15 +174,9 @@ Los modelos gratuitos tienen límites de uso por día y a veces fallan o respond
 
 El botón 🎤 de la barra del asistente dicta en español con [Whistle](https://cactuscompute.com/blog/whistle), un modelo de voz a texto de 17 MB que corre en tu equipo (el audio no sale de él). Clic para empezar a hablar y clic otra vez para terminar (máximo 2 minutos). El texto aparece en la caja del chat para que lo revises antes de enviarlo.
 
-El modelo **solo se carga la primera vez que pulsas el micrófono** (tarda menos de 1 s) y **se descarga al salir del proyecto**. Si dejas el proyecto abierto sin dictar, también se descarga a los 10 minutos. Cargado ocupa unos 60 MB.
+El modelo **solo se carga la primera vez que pulsas el micrófono** (tarda menos de 1 s) y **se descarga de la memoria al salir del proyecto**. Si dejas el proyecto abierto sin dictar, también se descarga a los 10 minutos. Cargado ocupa unos 45 MB.
 
-Necesita Python y el paquete de Whistle:
-
-```
-py -m pip install cactus-needle
-```
-
-Si falta alguno de los dos, al pulsar el micrófono Tinta te dice cuál y cómo instalarlo. Tinta lo ejecuta con la telemetría de Whistle desactivada. Para usar otro Python, define la variable `TINTA_PYTHON` (p. ej. `C:\Python312\python.exe`).
+No necesitas instalar nada: el motor de Whistle (1,5 MB, licencia Apache-2.0, ver `vendor/whistle`) va dentro de Tinta. El modelo (17 MB) se descarga de Hugging Face **la primera vez que dictas** y se guarda en la carpeta `whistle` junto a `config.toml`. Tinta comprueba su SHA-256 antes de usarlo. Si ya lo tienes porque instalaste el paquete de Python `cactus-needle`, lo reutiliza sin descargar. Por ahora el dictado solo está en Windows x64; en otros sistemas el botón no aparece.
 
 ### Velocidad de compilación
 

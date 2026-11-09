@@ -38,6 +38,9 @@ enum Command {
 }
 
 fn main() -> Result<()> {
+    if let Some(code) = tinta::voice::run_worker_if_requested() {
+        std::process::exit(code);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

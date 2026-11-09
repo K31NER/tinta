@@ -654,3 +654,4 @@ a.btn { text-decoration: none; }
 .problems-head .spacer { flex: 1; }
 .fix-btn { gap: 5px; color: var(--accent); }
 .fix-btn .icon { width: 14px; height: 14px; }
+.ai-mic[hidden] { display: none; }

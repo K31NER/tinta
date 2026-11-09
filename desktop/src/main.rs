@@ -194,6 +194,10 @@ fn uninstaller(handle: tauri::AppHandle) -> Option<(&'static str, tinta::app::Ac
 }
 
 fn main() {
+    // Proceso de dictado por voz (Whistle): no abre ventana.
+    if let Some(code) = tinta::voice::run_worker_if_requested() {
+        std::process::exit(code);
+    }
     fix_path();
     let started = tauri::async_runtime::block_on(start_server());
 

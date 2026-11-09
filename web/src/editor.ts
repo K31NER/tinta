@@ -547,7 +547,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         const len = view.state.doc.length;
         view.dispatch({ selection: { anchor: Math.min(from, len), head: Math.min(to, len) }, scrollIntoView: true });
       },
-      voice: (insert) => ("mediaDevices" in navigator && typeof MediaRecorder !== "undefined" ? micButton(insert, (msg) => setStatus(msg, "err")) : null),
+      voice: (insert) => ("mediaDevices" in navigator && typeof MediaRecorder !== "undefined" ? micButton(insert, (msg, kind) => setStatus(msg, kind)) : null),
     });
     editorPane.append(assistantDock);
     // Al salir del proyecto se libera la memoria del modelo de voz.
