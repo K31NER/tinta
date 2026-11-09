@@ -518,3 +518,34 @@ body.presenting .viewer { background: #111; }
 .person-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
 .person.anon { color: var(--muted); font-weight: 400; font-style: italic; }
 .person.anon .person-dot { background: var(--faint); }
+
+/* ───────── Portada: filtros, favoritos y grupos ───────── */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 999px;
+  border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; font-weight: 500;
+  transition: background .12s, color .12s, border-color .12s; max-width: 240px;
+}
+.chip span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .icon { width: 14px; height: 14px; flex: none; }
+.chip:hover { background: var(--bg-hover); color: var(--text); }
+.chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.chip-n { font-size: 11.5px; font-variant-numeric: tabular-nums; opacity: .6; }
+.chip[data-filter="fav"] .icon { color: #f5a524; }
+.chip.on[data-filter="fav"] .icon { color: #f5a524; }
+.chip.add { border-style: dashed; color: var(--faint); }
+.chip.add:hover { color: var(--text); }
+.chip-more { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; margin-left: -4px; }
+.chip-more:hover { background: var(--bg-hover); color: var(--text); }
+.project-sections { display: flex; flex-direction: column; gap: 26px; }
+.proj-section .section-label { margin-bottom: 10px; }
+.star-btn {
+  position: absolute; top: 10px; left: 10px; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 9px; cursor: pointer;
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent); backdrop-filter: blur(12px); box-shadow: var(--shadow-sm);
+  color: var(--muted); opacity: 0; transition: opacity .15s, color .15s, transform .15s;
+}
+.star-btn .icon { width: 16px; height: 16px; }
+.project-item:hover .star-btn, .star-btn:focus-visible, .project-item.fav .star-btn { opacity: 1; }
+.star-btn:hover { color: #f5a524; transform: scale(1.06); }
+.project-item.fav .star-btn { color: #f5a524; }
+@media (hover: none) { .star-btn { opacity: 1; } }

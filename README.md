@@ -110,6 +110,12 @@ En la app de escritorio instalada, al pie de la pantalla de proyectos está **De
 
 Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) para cerrar Tinta. Al cerrarlo se guarda todo, se cierra el túnel y dejan de funcionar todos los enlaces de invitación.
 
+### En la portada
+
+- **Favoritos:** la estrella de cada tarjeta. Los favoritos salen los primeros en *Todos* y tienen su propia pestaña.
+- **Grupos:** *+ Grupo* crea uno; el botón de carpeta de cada tarjeta mete o saca el proyecto de los grupos (un proyecto puede estar en varios). Clic derecho o *⋯* en un grupo para renombrarlo o eliminarlo (eliminar un grupo no borra sus proyectos).
+- Se guardan en `.tinta-inicio.json`, dentro de la carpeta de proyectos, y se mantienen al renombrar o borrar proyectos. Los invitados no tienen acceso.
+
 ### En el editor
 
 | Acción | Cómo |

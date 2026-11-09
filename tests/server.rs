@@ -208,3 +208,40 @@ async fn delete_files() {
     assert!(!t.path().join("tesis/figuras/mal.png").exists());
     assert!(t.path().join("tesis/figuras").is_dir());
 }
+
+#[tokio::test]
+async fn favorites_and_groups() {
+    let (t, app) = app();
+    for n in ["tesis", "ensayo", "notas"] {
+        app.clone().oneshot(req("POST", "/api/projects", H, O, &format!(r#"{{"name":"{n}"}}"#))).await.unwrap();
+    }
+    let put = |b: &str| req("PUT", "/api/organize", H, O, b);
+    let get = || req("GET", "/api/organize", H, None, "");
+    let body = |r: axum::response::Response| async move {
+        serde_json::from_slice::<serde_json::Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
+    };
+    // Vacío al principio.
+    let v = body(app.clone().oneshot(get()).await.unwrap()).await;
+    assert_eq!(v, serde_json::json!({ "favorites": [], "groups": [] }));
+    // Guardar (con duplicados y espacios, que se limpian).
+    let r = app.clone().oneshot(put(r#"{"favorites":["tesis","tesis"],"groups":[{"name":"  Universidad ","projects":["tesis","ensayo","ensayo"]}]}"#)).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let v = body(app.clone().oneshot(get()).await.unwrap()).await;
+    assert_eq!(v, serde_json::json!({ "favorites": ["tesis"], "groups": [{ "name": "Universidad", "projects": ["tesis", "ensayo"] }] }));
+    assert!(t.path().join(".tinta-inicio.json").exists());
+    // Inválidos → 400 (nombre de proyecto con ruta, grupo repetido o vacío). Sin Origin → 403.
+    for bad in [r#"{"favorites":["../fuera"]}"#, r#"{"groups":[{"name":"A"},{"name":"a"}]}"#, r#"{"groups":[{"name":"  "}]}"#] {
+        let r = app.clone().oneshot(put(bad)).await.unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let r = app.clone().oneshot(req("PUT", "/api/organize", H, None, "{}")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    // Renombrar y borrar proyectos mantiene favoritos y grupos al día.
+    app.clone().oneshot(req("PATCH", "/api/projects/tesis", H, O, r#"{"name":"tesis-final"}"#)).await.unwrap();
+    app.clone().oneshot(req("DELETE", "/api/projects/ensayo", H, O, "")).await.unwrap();
+    let v = body(app.clone().oneshot(get()).await.unwrap()).await;
+    assert_eq!(v, serde_json::json!({ "favorites": ["tesis-final"], "groups": [{ "name": "Universidad", "projects": ["tesis-final"] }] }));
+    // El archivo no aparece como proyecto.
+    let v = body(app.clone().oneshot(req("GET", "/api/projects", H, None, "")).await.unwrap()).await;
+    assert!(!v.to_string().contains("tinta-inicio"));
+}

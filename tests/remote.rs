@@ -69,7 +69,7 @@ fn remote_allowlist() {
     let bad = [
         "/api/projects", "/api/projects/", "/api/projects/otro/files", "/p/otro", "/ws/doc/otro/main.tex",
         "/api/tunnel", "/api/tunnel/start", "/api/invites/abc", "/api/projects/tesis", "/algo", "/",
-        "/api/projects/%2E%2E/files", "/api/projects/tesis%2F..%2Fotro/files",
+        "/api/projects/%2E%2E/files", "/api/projects/tesis%2F..%2Fotro/files", "/api/organize",
     ];
     for p in bad {
         assert!(!remote_path_ok(p, "tesis"), "{p}");

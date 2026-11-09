@@ -4,6 +4,7 @@ pub mod compile;
 pub mod config;
 pub mod deps;
 pub mod import;
+pub mod organize;
 pub mod paths;
 pub mod projects;
 pub mod remote;

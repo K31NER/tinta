@@ -156,3 +156,16 @@ export async function symbols(name: string): Promise<Symbols> {
 export async function deleteEntry(name: string, path: string): Promise<void> {
   await check(await fetch(fileUrl(name, path), { method: "DELETE" }));
 }
+
+export interface Organize { favorites: string[]; groups: { name: string; projects: string[] }[] }
+
+/** Favoritos y grupos de la portada (se guardan junto a los proyectos). */
+export async function getOrganize(): Promise<Organize> {
+  return (await check(await fetch("/api/organize"))).json();
+}
+
+export async function saveOrganize(o: Organize): Promise<Organize> {
+  return (await check(await fetch("/api/organize", {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(o),
+  }))).json();
+}

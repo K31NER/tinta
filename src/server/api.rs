@@ -54,6 +54,7 @@ type ApiResult<T> = Result<T, ApiError>;
 pub fn local_routes() -> Router<Shared> {
     Router::new()
         .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/organize", get(get_organize).put(put_organize))
         .route("/api/projects/import", post(import_project))
         .route("/api/projects/{name}", axum::routing::patch(rename_project).delete(delete_project))
         .route("/api/projects/{name}/invites", get(list_invites).post(create_invite))
@@ -90,6 +91,19 @@ async fn me(Extension(access): Extension<Access>) -> Json<serde_json::Value> {
         }
         Access::Remote(s) => Json(json!({ "role": "remote", "project": s.project })),
     }
+}
+
+// ── Favoritos y grupos de la portada (solo local) ──
+
+async fn get_organize(State(st): State<Shared>) -> Json<crate::organize::Organize> {
+    Json(crate::organize::load(&st.root))
+}
+
+async fn put_organize(
+    State(st): State<Shared>,
+    Json(body): Json<crate::organize::Organize>,
+) -> ApiResult<Json<crate::organize::Organize>> {
+    crate::organize::save(&st.root, body).map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 
 #[derive(Deserialize)]
@@ -431,15 +445,18 @@ async fn rename_project(
     release(&st, &name)?;
     let to = projects::rename(&st.root, &name, &body.name)?;
     let new = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::organize::project_changed(&st.root, &name, Some(&new));
     Ok(Json(json!({ "name": new })))
 }
 
 async fn delete_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     release(&st, &name)?;
     let root = st.root.clone();
-    tokio::task::spawn_blocking(move || projects::trash(&root, &name))
+    let n = name.clone();
+    tokio::task::spawn_blocking(move || projects::trash(&root, &n))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    crate::organize::project_changed(&st.root, &name, None);
     Ok(Json(json!({ "ok": true })))
 }
 
