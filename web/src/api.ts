@@ -103,3 +103,14 @@ export async function synctexView(name: string, file: string, line: number): Pro
 export async function synctexEdit(name: string, page: number, x: number, y: number): Promise<SourcePos> {
   return (await check(await fetch(`${p(name)}/synctex/edit?page=${page}&x=${x.toFixed(2)}&y=${y.toFixed(2)}`))).json();
 }
+
+export async function renameProject(name: string, newName: string): Promise<string> {
+  const res = await check(await fetch(p(name), {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: newName }),
+  }));
+  return (await res.json()).name;
+}
+
+export async function deleteProject(name: string): Promise<void> {
+  await check(await fetch(p(name), { method: "DELETE" }));
+}

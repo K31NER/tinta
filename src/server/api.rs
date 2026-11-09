@@ -54,6 +54,7 @@ type ApiResult<T> = Result<T, ApiError>;
 pub fn local_routes() -> Router<Shared> {
     Router::new()
         .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/projects/{name}", axum::routing::patch(rename_project).delete(delete_project))
         .route("/api/projects/{name}/invites", get(list_invites).post(create_invite))
         .route("/api/invites/{id}", axum::routing::delete(revoke_invite))
         .route("/api/tunnel", get(tunnel_status))
@@ -319,4 +320,45 @@ async fn synctex_edit(
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     r.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no hay código para ese punto".into()))
+}
+
+// ── Renombrar y borrar proyectos (solo el usuario local) ──
+
+/// Comprueba que nadie esté usando el proyecto y revoca sus invitaciones.
+fn release(st: &Shared, name: &str) -> ApiResult<()> {
+    let dir = paths::project_dir(&st.root, name)?;
+    if !st.collab.release_project(&dir) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "el proyecto está abierto (en otra ventana o por un invitado). Ciérralo y vuelve a intentarlo.".into(),
+        ));
+    }
+    st.invites.revoke_project(name);
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct RenameBody {
+    name: String,
+}
+
+async fn rename_project(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Json(body): Json<RenameBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    paths::validate_project_name(body.name.trim())?;
+    release(&st, &name)?;
+    let to = projects::rename(&st.root, &name, &body.name)?;
+    let new = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(Json(json!({ "name": new })))
+}
+
+async fn delete_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+    release(&st, &name)?;
+    let root = st.root.clone();
+    tokio::task::spawn_blocking(move || projects::trash(&root, &name))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
 }

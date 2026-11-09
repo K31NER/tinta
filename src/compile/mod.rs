@@ -127,10 +127,13 @@ impl Compiler {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        // Sin ventana de consola en Windows (la app de escritorio no tiene consola
+        // y Windows abriría una por cada compilación).
+        #[cfg(windows)]
+        cmd.creation_flags(crate::NO_WINDOW);
         let child = match cmd.spawn() {
             Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CompileResult::fail(format!("No se encontró Tectonic, el compilador de LaTeX. Instálalo y vuelve a abrir Tinta:
-{}", crate::deps::install_hint("tectonic")), started),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CompileResult::fail(format!("No se encontró Tectonic, el compilador de LaTeX. Instálalo y vuelve a abrir Tinta:\n{}", crate::deps::install_hint("tectonic")), started),
             Err(e) => return CompileResult::fail(format!("No se pudo ejecutar tectonic: {e}"), started),
         };
         let output = match tokio::time::timeout(self.timeout, child.wait_with_output()).await {

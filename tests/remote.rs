@@ -213,3 +213,26 @@ async fn revoking_closes_open_websockets() {
     .unwrap_or(false);
     assert!(closed, "el WebSocket debería cerrarse al revocar");
 }
+
+#[tokio::test]
+async fn guests_cannot_rename_or_delete_projects() {
+    let (t, st, session) = guest_setup().await;
+    let app = server::remote_router(st.clone());
+    for method in ["PATCH", "DELETE"] {
+        let r = app.clone().oneshot(
+            Request::builder().method(method).uri("/api/projects/tesis").header("host", PUBLIC)
+                .header("origin", format!("https://{PUBLIC}")).header("cookie", format!("{SESSION_COOKIE}={session}"))
+                .header("content-type", "application/json").body(Body::from(r#"{"name":"robado"}"#)).unwrap(),
+        ).await.unwrap();
+        assert!(!r.status().is_success(), "{method}: {}", r.status());
+    }
+    assert!(t.path().join("tesis/main.tex").exists());
+}
+
+async fn guest_setup() -> (tempfile::TempDir, Shared, String) {
+    let (t, st) = state();
+    let dir = paths::project_dir(&st.root, "tesis").unwrap();
+    let (_id, token) = st.invites.create("tesis", dir);
+    let (session, _) = st.invites.redeem(&token).unwrap();
+    (t, st, session)
+}

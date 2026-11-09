@@ -97,6 +97,8 @@ tinta --dir D:\Latex --port 5000 open
 
 Cada proyecto es una subcarpeta de `~/Tinta` (en Windows, `C:\Users\<tú>\Tinta`). El archivo principal es `main.tex`; si no existe, Tinta usa el primer `.tex` de la raíz (por orden alfabético) que contenga `\documentclass`.
 
+En la pantalla de proyectos, pasa el ratón por una tarjeta para **renombrar** o **eliminar** el proyecto. Al eliminarlo, se mueve a la Papelera del sistema y puedes recuperarlo desde ahí. No se puede renombrar ni eliminar un proyecto mientras esté abierto en otra ventana o lo use un invitado; además, al hacerlo se revocan sus invitaciones.
+
 Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) para cerrar Tinta. Al cerrarlo se guarda todo, se cierra el túnel y dejan de funcionar todos los enlaces de invitación.
 
 ### En el editor

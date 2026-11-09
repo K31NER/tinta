@@ -141,6 +141,14 @@ impl Invites {
         true
     }
 
+
+    /// Revoca todas las invitaciones de un proyecto (al renombrarlo o borrarlo).
+    pub fn revoke_project(&self, project: &str) {
+        let ids: Vec<String> = self.list(Some(project)).into_iter().map(|i| i.id).collect();
+        for id in ids {
+            self.revoke(&id);
+        }
+    }
     /// Revoca todo (al cerrar el túnel).
     pub fn revoke_all(&self) {
         let mut inner = self.inner.lock().unwrap();

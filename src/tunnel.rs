@@ -30,19 +30,23 @@ impl Tunnel {
         if crate::deps::which("cloudflared").is_none() {
             bail!("No se encontró `cloudflared`. Instálalo con `winget install Cloudflare.cloudflared` (Windows) o `brew install cloudflared` (macOS).");
         }
-        let mut child = Command::new("cloudflared")
-            .args(["tunnel", "--no-autoupdate", "--url"])
+        let mut cmd = Command::new("cloudflared");
+        cmd.args(["tunnel", "--no-autoupdate", "--url"])
             .arg(format!("http://127.0.0.1:{local_port}"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => anyhow::anyhow!("Para invitar hace falta cloudflared y no está instalado. Instálalo con:
-{}", crate::deps::install_hint("cloudflared")),
-                _ => anyhow::anyhow!("no se pudo ejecutar cloudflared: {e}"),
-            })?;
+            .kill_on_drop(true);
+        // Sin ventana de consola en Windows.
+        #[cfg(windows)]
+        cmd.creation_flags(crate::NO_WINDOW);
+        let mut child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => anyhow::anyhow!(
+                "Para invitar hace falta cloudflared y no está instalado. Instálalo con:\n{}",
+                crate::deps::install_hint("cloudflared")
+            ),
+            _ => anyhow::anyhow!("no se pudo ejecutar cloudflared: {e}"),
+        })?;
 
         #[cfg(windows)]
         let job = windows_job(&child);

@@ -24,5 +24,7 @@ export const icons = {
   chevron: () => svg(`<path d="m6 9 6 6 6-6"/>`, "icon chev"),
   newFile: () => svg(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9 15h6"/>`),
   upload: () => svg(`<path d="M12 16V4m0 0-4 4m4-4 4 4M5 20h14"/>`),
+  pencil: () => svg(`<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>`),
+  trash: () => svg(`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>`),
   locate: () => svg(`<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>`),
 };

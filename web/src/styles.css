@@ -227,3 +227,14 @@ input.field:focus { border-color: var(--text); }
 .small-modal p { margin: 0 0 14px; }
 .small-modal .field { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+/* ───────── Acciones de las tarjetas de proyecto ───────── */
+.project-item { position: relative; }
+.project-item .project-card { height: 100%; box-sizing: border-box; }
+.card-actions { position: absolute; top: 10px; right: 10px; display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
+.project-item:hover .card-actions, .card-actions:focus-within { opacity: 1; }
+.card-actions .btn.ghost { padding: 5px; border-radius: 8px; background: var(--bg); }
+.card-actions .btn.ghost .icon { width: 15px; height: 15px; }
+.card-actions .btn.ghost.del:hover { color: var(--error); }
+@media (hover: none) { .card-actions { opacity: 1; } }
+.project-grid .empty { grid-column: 1 / -1; }

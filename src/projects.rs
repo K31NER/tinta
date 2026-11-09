@@ -135,3 +135,44 @@ pub fn main_file(project: &Path) -> Option<String> {
         std::fs::read_to_string(project.join(n)).map(|t| t.contains("\\documentclass")).unwrap_or(false)
     })
 }
+
+/// Renombra un proyecto. Admite cambiar solo mayúsculas/minúsculas (en Windows y
+/// macOS el sistema de archivos no distingue y hay que pasar por un nombre temporal).
+pub fn rename(root: &Path, old: &str, new: &str) -> Result<PathBuf> {
+    let new = new.trim();
+    paths::validate_project_name(new)?;
+    let from = paths::project_dir(root, old)?;
+    if old == new {
+        return Ok(from);
+    }
+    let to = root.join(new);
+    let case_only = old.to_lowercase() == new.to_lowercase();
+    if !case_only && to.symlink_metadata().is_ok() {
+        bail!("ya existe un proyecto llamado «{new}»");
+    }
+    let busy = |e: std::io::Error| {
+        anyhow::anyhow!("no se pudo renombrar ({e}). ¿Hay algún archivo del proyecto abierto en otro programa?")
+    };
+    if case_only {
+        let tmp = root.join(format!(".tinta-renombrando-{}", std::process::id()));
+        std::fs::rename(&from, &tmp).map_err(busy)?;
+        if let Err(e) = std::fs::rename(&tmp, &to) {
+            let _ = std::fs::rename(&tmp, &from);
+            return Err(busy(e));
+        }
+    } else {
+        std::fs::rename(&from, &to).map_err(busy)?;
+    }
+    let _ = std::fs::remove_dir_all(crate::compile::sandbox::sandbox_dir(&from));
+    Ok(to)
+}
+
+/// Mueve un proyecto a la papelera del sistema (se puede recuperar desde ahí).
+pub fn trash(root: &Path, name: &str) -> Result<()> {
+    let dir = paths::project_dir(root, name)?;
+    trash::delete(&dir).map_err(|e| {
+        anyhow::anyhow!("no se pudo mover a la papelera ({e}). ¿Hay algún archivo del proyecto abierto en otro programa?")
+    })?;
+    let _ = std::fs::remove_dir_all(crate::compile::sandbox::sandbox_dir(&dir));
+    Ok(())
+}

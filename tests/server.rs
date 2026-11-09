@@ -25,7 +25,7 @@ fn req(method: &str, uri: &str, host: &str, origin: Option<&str>, body: &str) ->
     if let Some(o) = origin {
         b = b.header("origin", o);
     }
-    if method == "POST" && uri == "/api/projects" {
+    if body.starts_with('{') {
         b = b.header("content-type", "application/json");
     }
     b.body(Body::from(body.to_string())).unwrap()
@@ -105,4 +105,51 @@ async fn serves_embedded_frontend() {
     assert_eq!(r.status(), StatusCode::OK);
     let r = app.oneshot(req("GET", "/assets/pdf.worker.js", H, None, "")).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn rename_and_delete_projects() {
+    let t = tempfile::tempdir().unwrap();
+    let cfg = Config { dir: t.path().to_path_buf(), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1024, tex_check: true };
+    let st = server::build_state(cfg).unwrap();
+    let app = server::local_router(st.clone());
+    for n in ["tesis", "otro"] {
+        app.clone().oneshot(req("POST", "/api/projects", H, O, &format!(r#"{{"name":"{n}"}}"#))).await.unwrap();
+    }
+    let rename = |from: &str, to: &str| req("PATCH", &format!("/api/projects/{from}"), H, O, &format!(r#"{{"name":"{to}"}}"#));
+
+    // Sin Origin (CSRF) no se puede.
+    let r = app.clone().oneshot(req("PATCH", "/api/projects/tesis", H, None, r#"{"name":"x"}"#)).await.unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    // Nombre inválido, existente o fuera de la raíz.
+    for bad in ["../fuera", ".oculto", "a/b", "otro", ""] {
+        let r = app.clone().oneshot(rename("tesis", bad)).await.unwrap();
+        assert!(r.status().is_client_error(), "{bad}: {}", r.status());
+    }
+    assert!(t.path().join("tesis/main.tex").exists() && !t.path().join("fuera").exists());
+
+    // Renombrar de verdad, también solo mayúsculas.
+    let r = app.clone().oneshot(rename("tesis", "Mi tesis")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(t.path().join("Mi tesis/main.tex").exists() && !t.path().join("tesis").exists());
+    let r = app.clone().oneshot(rename("Mi%20tesis", "MI TESIS")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let names: Vec<String> = std::fs::read_dir(t.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(names.contains(&"MI TESIS".to_string()), "{names:?}");
+
+    // Proyecto abierto (página del proyecto conectada) → 409, y no se toca.
+    let dir = tinta::paths::project_dir(&tinta::paths::canonical(t.path()).unwrap(), "otro").unwrap();
+    let hub = st.collab.hub(&dir);
+    let r = app.clone().oneshot(rename("otro", "nuevo")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+    let r = app.clone().oneshot(req("DELETE", "/api/projects/otro", H, O, "")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+    assert!(t.path().join("otro/main.tex").exists());
+    drop(hub);
+
+    // Borrar algo que no existe o fuera de la raíz.
+    for bad in ["no-existe", "..", "%2E%2E"] {
+        let r = app.clone().oneshot(req("DELETE", &format!("/api/projects/{bad}"), H, O, "")).await.unwrap();
+        assert!(r.status().is_client_error(), "{bad}: {}", r.status());
+    }
 }

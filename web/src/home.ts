@@ -1,5 +1,6 @@
 // Vista: lista y creación de proyectos.
-import { createProject, listProjects } from "./api";
+import { createProject, deleteProject, listProjects, renameProject } from "./api";
+import { askConfirm, askText } from "./ui";
 import { h } from "./dom";
 import { icons } from "./icons";
 
@@ -36,16 +37,40 @@ export async function renderHome(root: HTMLElement): Promise<void> {
   try {
     const { projects, root: dir } = await listProjects();
     where.textContent = `Tus proyectos están en ${dir}`;
-    if (projects.length === 0) {
-      grid.replaceWith(h("div", { class: "empty" }, "Aún no hay proyectos. Crea el primero arriba."));
-      return;
-    }
-    grid.replaceChildren(...projects.map((p) =>
-      h("li", {}, h("a", { class: "project-card", href: `/p/${encodeURIComponent(p.name)}` },
-        icons.file("icon doc-icon"),
-        h("div", {}, h("div", { class: "name" }, p.name), h("div", { class: "date" }, `Editado ${fmtDate(p.modified)}`)),
-      )),
-    ));
+    const render = (projects: { name: string; modified: number }[]) => {
+      if (projects.length === 0) {
+        grid.replaceChildren(h("li", { class: "empty" }, "Aún no hay proyectos. Crea el primero arriba."));
+        return;
+      }
+      grid.replaceChildren(...projects.map((p) =>
+        h("li", { class: "project-item" },
+          h("a", { class: "project-card", href: `/p/${encodeURIComponent(p.name)}` },
+            icons.file("icon doc-icon"),
+            h("div", {}, h("div", { class: "name" }, p.name), h("div", { class: "date" }, `Editado ${fmtDate(p.modified)}`)),
+          ),
+          h("div", { class: "card-actions" },
+            h("button", { class: "btn ghost", title: "Renombrar", "aria-label": `Renombrar ${p.name}`, onclick: () => void rename(p.name) }, icons.pencil()),
+            h("button", { class: "btn ghost del", title: "Eliminar", "aria-label": `Eliminar ${p.name}`, onclick: () => void remove(p.name) }, icons.trash()),
+          ),
+        ),
+      ));
+    };
+    const reload = async () => render((await listProjects()).projects);
+    const rename = async (name: string) => {
+      const n = await askText("Renombrar proyecto", { label: "La carpeta del proyecto se renombrará también en el disco.", value: name, ok: "Renombrar" });
+      if (!n || n === name) return;
+      err.textContent = "";
+      try { await renameProject(name, n); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+    };
+    const remove = async (name: string) => {
+      const ok = await askConfirm(`¿Eliminar «${name}»?`,
+        "La carpeta del proyecto se moverá a la Papelera de tu sistema; podrás recuperarla desde ahí. Las invitaciones a este proyecto dejarán de funcionar.",
+        "Mover a la papelera", true);
+      if (!ok) return;
+      err.textContent = "";
+      try { await deleteProject(name); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+    };
+    render(projects);
   } catch (ex) {
     err.textContent = (ex as Error).message;
   }

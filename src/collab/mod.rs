@@ -83,6 +83,21 @@ impl Collab {
         self.hubs.lock().unwrap().get(dir).cloned()
     }
 
+
+    /// Suelta un proyecto antes de renombrarlo o borrarlo. Devuelve `false` si
+    /// alguien lo tiene abierto (un archivo en edición o la página del proyecto).
+    pub fn release_project(&self, dir: &Path) -> bool {
+        let rooms = self.rooms.lock().unwrap();
+        if rooms.keys().any(|(d, _)| d == dir) {
+            return false;
+        }
+        let mut hubs = self.hubs.lock().unwrap();
+        if hubs.get(dir).is_some_and(|h| Arc::strong_count(h) > 1) {
+            return false;
+        }
+        hubs.remove(dir);
+        true
+    }
     /// Salas abiertas (para el vigilante de disco).
     pub fn rooms(&self) -> Vec<Arc<Room>> {
         self.rooms.lock().unwrap().values().cloned().collect()
