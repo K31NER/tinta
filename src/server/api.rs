@@ -337,14 +337,34 @@ async fn write_file(
     if full.is_dir() {
         return Err(ApiError(StatusCode::CONFLICT, "ya existe una carpeta con ese nombre".into()));
     }
-    let mut opts = tokio::fs::OpenOptions::new();
-    opts.write(true);
-    if q.overwrite { opts.create(true).truncate(true); } else { opts.create_new(true); }
-    let mut f = opts.open(&full).await.map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => ApiError(StatusCode::CONFLICT, "ya existe un archivo con ese nombre".into()),
-        _ => e.into(),
-    })?;
-    tokio::io::AsyncWriteExt::write_all(&mut f, &body).await?;
+    use tokio::io::AsyncWriteExt;
+    if q.overwrite {
+        // Sobrescribir: se escribe aparte y se reemplaza de una vez (nunca se ve a medias).
+        let tmp = full.with_file_name(format!(
+            ".{}.tinta-tmp",
+            full.file_name().and_then(|n| n.to_str()).unwrap_or("archivo")
+        ));
+        let mut f = tokio::fs::File::create(&tmp).await?;
+        let written = async {
+            f.write_all(&body).await?;
+            f.flush().await?;
+            drop(f);
+            tokio::fs::rename(&tmp, &full).await
+        }
+        .await;
+        if let Err(e) = written {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e.into());
+        }
+    } else {
+        let mut f = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&full).await.map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => ApiError(StatusCode::CONFLICT, "ya existe un archivo con ese nombre".into()),
+            _ => e.into(),
+        })?;
+        // Sin `flush`, tokio puede responder antes de que el contenido llegue al disco.
+        f.write_all(&body).await?;
+        f.flush().await?;
+    }
     Ok(Json(json!({ "ok": true, "path": q.path, "size": body.len() })))
 }
 
