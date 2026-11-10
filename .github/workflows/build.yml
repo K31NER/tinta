@@ -64,13 +64,14 @@ jobs:
 
       - name: Pruebas
         if: matrix.test
-        run: cargo test --locked --target ${{ matrix.target }}
+        run: cargo test --locked --no-fail-fast --target ${{ matrix.target }}
 
       - name: Compilar binario
+        if: ${{ !cancelled() }}
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Empaquetar (Windows)
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           $dir = "tinta-${{ matrix.name }}"
@@ -79,7 +80,7 @@ jobs:
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
 
       - name: Empaquetar (macOS)
-        if: runner.os == 'macOS'
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
           dir="tinta-${{ matrix.name }}"
           mkdir "$dir"
@@ -88,11 +89,13 @@ jobs:
 
       # App de escritorio (Tauri): instaladores .exe/.msi en Windows y .dmg en macOS.
       - name: App de escritorio
+        if: ${{ !cancelled() }}
         working-directory: desktop
         shell: bash
         run: ../web/node_modules/.bin/tauri build --target ${{ matrix.target }} --ci
 
       - name: Recoger instaladores
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           mkdir -p installers
@@ -103,6 +106,7 @@ jobs:
           test -n "$(ls installers)"
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: tinta-${{ matrix.name }}
           path: |

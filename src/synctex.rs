@@ -61,15 +61,29 @@ fn norm(p: &str) -> String {
     if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s }
 }
 
+/// Formas en que puede aparecer la carpeta aislada en el `.synctex`: tal cual y con los
+/// enlaces resueltos (en macOS la carpeta temporal `/var/…` es en realidad `/private/var/…`,
+/// y TeX anota la ruta real).
+fn sandbox_bases(sandbox: &Path) -> Vec<String> {
+    let mut out = vec![norm(&sandbox.to_string_lossy()).trim_end_matches('/').to_string()];
+    if let Ok(real) = std::fs::canonicalize(sandbox) {
+        let real = real.to_string_lossy();
+        let real = norm(real.strip_prefix(r"\\?\").unwrap_or(&real)).trim_end_matches('/').to_string();
+        if !out.contains(&real) {
+            out.push(real);
+        }
+    }
+    out
+}
+
 /// Convierte la ruta de un `Input:` en ruta relativa al proyecto.
-fn relativize(input: &str, sandbox: &Path) -> Option<String> {
+fn relativize(input: &str, bases: &[String]) -> Option<String> {
     if input.is_empty() {
         return None;
     }
-    let base = norm(&sandbox.to_string_lossy());
-    let base = base.trim_end_matches('/');
     let raw = input.replace('\\', "/");
-    let rel = if norm(&raw).starts_with(&format!("{base}/")) {
+    let lower = norm(&raw);
+    let rel = if let Some(base) = bases.iter().find(|b| lower.starts_with(&format!("{b}/"))) {
         raw[base.len() + 1..].to_string()
     } else if !raw.starts_with('/') && !raw.contains(':') {
         raw.trim_start_matches("./").to_string()
@@ -92,13 +106,14 @@ impl SyncTex {
     }
 
     pub fn parse(text: &str, sandbox: &Path) -> Self {
+        let bases = sandbox_bases(sandbox);
         let mut inputs = HashMap::new();
         let mut recs = Vec::new();
         let mut page = 0u32;
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("Input:") {
                 if let Some((tag, path)) = rest.split_once(':') {
-                    if let (Ok(tag), Some(rel)) = (tag.parse(), relativize(path, sandbox)) {
+                    if let (Ok(tag), Some(rel)) = (tag.parse(), relativize(path, &bases)) {
                         inputs.insert(tag, rel);
                     }
                 }
