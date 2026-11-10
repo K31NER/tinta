@@ -30,7 +30,19 @@ const ENGINE: Option<(&[u8], &str, &str)> = Some((
     "libneedle3-3.1.0.dll",
     "de2e2c39cd311fbd9971fad4736abc329ed970653674c203e149c4ef27fd1c62",
 ));
-#[cfg(not(all(windows, target_arch = "x86_64")))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const ENGINE: Option<(&[u8], &str, &str)> = Some((
+    include_bytes!("../vendor/whistle/libneedle3-macos-arm64.dylib"),
+    "libneedle3-3.1.0.dylib",
+    "6c3d79e04c48656b275feb9b4157b43fc20a6efbb5993d0aff9e6414eaef21be",
+));
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const ENGINE: Option<(&[u8], &str, &str)> = Some((
+    include_bytes!("../vendor/whistle/libneedle3-macos-x86_64.dylib"),
+    "libneedle3-3.1.0.dylib",
+    "e5077b70576281ca39c08acd07e30e819ec61d74df4d3193b9a92c225e4f7cab",
+));
+#[cfg(not(any(all(windows, target_arch = "x86_64"), target_os = "macos")))]
 const ENGINE: Option<(&[u8], &str, &str)> = None;
 
 const WEIGHTS_URL: &str = "https://huggingface.co/Cactus-Compute/whistle/resolve/ad73f1468dd5203791e0cc81d31544c553563645/whistle.cact";

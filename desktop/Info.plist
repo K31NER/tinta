@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Dictado por voz (Whistle, en el propio equipo): sin esta clave macOS cierra la app al pedir el micrófono. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Tinta usa el micrófono solo mientras dictas al asistente. El audio se transcribe en tu Mac y no se envía a ningún sitio.</string>
+</dict>
+</plist>
