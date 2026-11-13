@@ -992,6 +992,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       project, path: currentPath,
       restore: (text) => {
         if (!canEdit) return;
+        // En Visual pasa por la hoja, para que su propio Ctrl+Z lo deshaga.
+        if (sheet) { sheet.restore(text); setStatus("Versión restaurada · Ctrl+Z para deshacer", "ok"); return; }
         // Solo se cambia el tramo que difiere (los cursores de los demás no saltan). Ctrl+Z lo deshace.
         const now = view.state.doc.toString();
         let a = 0;
@@ -1061,30 +1063,19 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   function takeImages(e: Event, list: FileList | null | undefined): boolean {
     const files = [...(list ?? [])].filter((f) => /^image\/(png|jpeg)$/.test(f.type) || /\.(png|jpe?g|pdf|eps)$/i.test(f.name));
     if (!files.length || !canEdit || !session) return false;
+    // Si el portapapeles trae texto (Excel, Word… añaden además una imagen), se pega el texto.
+    const types = [...((e as ClipboardEvent).clipboardData?.types ?? [])];
+    if (e.type === "paste" && (types.includes("text/html") || types.includes("text/plain"))) return false;
     e.preventDefault();
     void (async () => {
-      const lines: string[] = [];
-      for (const file of files) {
-        const ext = /\.(png|jpe?g|pdf|eps)$/i.exec(file.name)?.[1].toLowerCase() ?? (file.type === "image/jpeg" ? "jpg" : "png");
-        // Las capturas pegadas se llaman todas «image.png»: se les da un nombre con la fecha.
-        const generic = !file.name || /^image\.(png|jpe?g)$/i.test(file.name);
-        const d = new Date();
-        const two = (n: number) => String(n).padStart(2, "0");
-        const stem = generic ? `imagen-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}` : safeName(file.name.replace(/\.[^.]+$/, ""));
-        let name = `figuras/${stem}.${ext}`;
-        for (let n = 2; knownFiles.has(name); n++) name = `figuras/${stem}-${n}.${ext}`;
-        setStatus(`Subiendo ${name}…`, "busy");
-        try {
-          await putFile(project, name, file);
-          knownFiles.add(name);
-          lines.push(`\\includegraphics[width=0.8\\linewidth]{${name}}`);
-        } catch (err) {
-          setStatus(`${name}: ${(err as Error).message}`, "err");
-          return;
-        }
+      let paths: string[];
+      try {
+        paths = await uploadFigures(files);
+      } catch (err) {
+        setStatus((err as Error).message, "err");
+        return;
       }
-      await refreshFiles();
-      toolCtx.insert(lines.join("\n"));
+      toolCtx.insert(paths.map((name) => `\\includegraphics[width=0.8\\linewidth]{${name}}`).join("\n"));
       const added = await toolCtx.ensurePreamble([{ test: /\\usepackage(\[[^\]]*\])?\{[^}]*\bgraphicx\b/, line: "\\usepackage{graphicx}" }]);
       setStatus(`Imagen insertada${added.length ? " · añadí \\usepackage{graphicx}" : ""}`, "ok");
     })();

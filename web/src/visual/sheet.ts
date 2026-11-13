@@ -59,6 +59,8 @@ export interface Sheet {
   /** Inserta LaTeX donde está el cursor (como nodos de la hoja). */
   insertLatex(text: string): void;
   addComment(): void;
+  /** Restaurar una versión del historial (Ctrl+Z en la hoja lo deshace). */
+  restore(text: string): void;
   /** Banda de errores de compilación (null: ocultarla). */
   setErrors(info: { count: number; repair?: () => void } | null): void;
   focus(): void;
@@ -71,6 +73,10 @@ export function mountSheet(o: SheetOptions): Sheet {
   loadCss("/assets/katex/katex.min.css");
   const binding = new Binding(o.ytext);
   const S = schema.nodes;
+  /** Tras cerrar la hoja, lo que quedaba pendiente (diálogos, subidas) no debe tocarla. */
+  let destroyed = false;
+  /** Las notas al pie no caben en un pie de figura (\caption) ni en una celda. */
+  const footnoteHere = (s: EditorState) => ![S.caption, S.table_cell, S.table_header].includes(s.selection.$from.parent.type);
 
   // ── Edición de nodos especiales ──
   const ctxFor = (replace: (text: string) => void, selection: string): ToolContext => ({
@@ -99,7 +105,7 @@ export function mountSheet(o: SheetOptions): Sheet {
     editRaw: (pos, node) => void editRaw(pos, node),
     editFootnote: (pos, node) => void (async () => {
       const t = await askText("Nota al pie", { label: "Aparece numerada al pie de la página. Déjala vacía para quitarla.", value: String(node.attrs.text) });
-      if (t === null) return;
+      if (t === null || destroyed) return;
       const cur = view.state.doc.nodeAt(pos);
       if (cur?.type !== S.footnote) return;
       view.dispatch(t.trim() ? view.state.tr.setNodeMarkup(pos, null, { text: t.trim() }) : view.state.tr.delete(pos, pos + cur.nodeSize));
@@ -107,7 +113,7 @@ export function mountSheet(o: SheetOptions): Sheet {
     editNote: (pos, node) => void (async () => {
       const m = /^(\s*%\s*NOTA\s*\[[^\]]*\]:\s?)(.*)$/.exec(String(node.attrs.line));
       const t = await askText("Editar comentario", { value: m?.[2] ?? "" });
-      if (t === null || !m) return;
+      if (t === null || !m || destroyed) return;
       const cur = view.state.doc.nodeAt(pos);
       if (cur?.type === S.note) view.dispatch(view.state.tr.setNodeMarkup(pos, null, { line: m[1] + t.replace(/\s+/g, " ").trim() }));
     })(),
@@ -131,7 +137,7 @@ export function mountSheet(o: SheetOptions): Sheet {
       dlg.showModal();
       ta.focus();
     });
-    if (done === null) return;
+    if (done === null || destroyed) return;
     const cur = view.state.doc.nodeAt(pos);
     if (!cur || cur.type !== node.type) return;
     if (node.isInline) {
@@ -154,7 +160,7 @@ export function mountSheet(o: SheetOptions): Sheet {
     const imgs = files.filter((f) => /^image\/(png|jpeg)$/.test(f.type) || /\.(png|jpe?g|pdf)$/i.test(f.name));
     if (!imgs.length || !o.canEdit) return false;
     void o.uploadImages(imgs).then((paths) => {
-      if (!paths.length) return;
+      if (!paths.length || destroyed) return;
       insertBlocks(paths.map((p) => S.figure.create({ path: p, kind: "image", width: 0.8, unit: "linewidth", float: true, placement: "h", centered: true }, S.caption.create())))(view.state, view.dispatch);
       o.status(paths.length === 1 ? "Imagen insertada · escribe su pie debajo" : `${paths.length} imágenes insertadas`, "ok");
     }, (e) => o.status((e as Error).message, "err"));
@@ -307,8 +313,9 @@ export function mountSheet(o: SheetOptions): Sheet {
     chart: () => o.openChart(ctxFor((t) => { insertLatex(t)(view.state, view.dispatch); view.focus(); }, "")),
     diagram: () => o.openDiagram(ctxFor((t) => { insertLatex(t)(view.state, view.dispatch); view.focus(); }, "")),
     footnote: () => void (async () => {
+      if (!footnoteHere(view.state)) { o.status("Las notas al pie no pueden ir en un pie de figura ni en una tabla: ponla en el texto que la cita.", "err"); return; }
       const t = await askText("Nota al pie", { label: "Saldrá numerada al pie de la página.", ok: "Insertar" });
-      if (t) { insertNode(S.footnote.create({ text: t }))(view.state, view.dispatch); view.focus(); }
+      if (t && !destroyed && footnoteHere(view.state)) { insertNode(S.footnote.create({ text: t }))(view.state, view.dispatch); view.focus(); }
     })(),
     pageBreak: () => { insertNode(S.page_break.create())(view.state, view.dispatch); view.focus(); },
     comment: () => void addComment(),
@@ -331,7 +338,7 @@ export function mountSheet(o: SheetOptions): Sheet {
     const url = await askText(active ? "Editar enlace" : "Insertar enlace", {
       label: "Dirección web (https://…). Déjala vacía para quitar el enlace.", value: active ? String(active.attrs.href) : "https://", ok: "Aceptar",
     });
-    if (url === null) return;
+    if (url === null || destroyed) return;
     const u = url.trim();
     if (u && u !== "https://" && !safeHref(u)) {
       o.status("Esa dirección no se puede usar: debe empezar por https:// o mailto:, sin espacios ni llaves, y sin «=/» ni «/../»", "err");
@@ -343,9 +350,10 @@ export function mountSheet(o: SheetOptions): Sheet {
 
   async function addComment(): Promise<void> {
     if (!o.canEdit) return;
-    const $f = view.state.selection.$from;
     const text = await askText("Comentar aquí", { label: "Lo verán todos los que editan el documento; no sale en el PDF.", ok: "Comentar" });
-    if (!text) return;
+    if (!text || destroyed) return;
+    // La posición se toma ahora: con el diálogo abierto otros pueden haber cambiado el texto.
+    const $f = view.state.selection.$from;
     // Antes del bloque de primer nivel donde está el cursor.
     const pos = $f.depth >= 1 ? $f.before(1) : 0;
     const at = Math.max(pos, view.state.doc.child(0).nodeSize);
@@ -410,6 +418,7 @@ export function mountSheet(o: SheetOptions): Sheet {
     },
     insertLatex: (text) => { if (!o.canEdit) return; insertLatex(text)(view.state, view.dispatch); view.focus(); },
     addComment: () => void addComment(),
+    restore: (text) => { if (o.canEdit) binding.replaceAll(text); },
     setErrors: (info) => {
       errBand.hidden = !info;
       if (!info) return;
@@ -421,6 +430,11 @@ export function mountSheet(o: SheetOptions): Sheet {
     },
     focus: () => view.focus(),
     destroy: () => {
+      destroyed = true;
+      clearTimeout(cursorT);
+      document.querySelector(".v-color-pop")?.remove();
+      const w = window as unknown as { __tintaHoja?: { sheet: unknown } };
+      if (w.__tintaHoja?.sheet === sheet) delete w.__tintaHoja;
       o.awareness.off("change", onAwareness);
       o.awareness.setLocalStateField("cursor", null);
       binding.destroy();

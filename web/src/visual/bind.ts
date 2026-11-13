@@ -59,6 +59,8 @@ export class Binding {
   /** Se llama tras aplicar al documento cambios que vienen del texto. */
   onRemote: () => void = () => {};
   private pending = 0;
+  /** Los bloques de primer nivel tras la última escritura o análisis (por identidad). */
+  private lastKids: PMNode[] = [];
   /** El texto al que corresponde la hoja (tras su última escritura o análisis). */
   private base = "";
   /** Cambios ajenos llegados desde entonces, en orden (posiciones del texto de cada momento). */
@@ -81,6 +83,7 @@ export class Binding {
     const nodes = p.blocks.map((b) => nodeFrom(b.node, b.src));
     nodes.forEach((n, i) => this.srcs.set(n, { src: p.blocks[i].src ?? "", sep: p.blocks[i].sep ?? "" }));
     this.starts = serializar(p).starts;
+    this.lastKids = nodes;
     return schema.nodes.doc.create(null, nodes);
   }
 
@@ -101,11 +104,27 @@ export class Binding {
 
   /** Escribe en el Y.Text el documento de la hoja (solo lo que cambió). */
   write(doc: PMNode): void {
-    const blocks: Block[] = [];
-    doc.forEach((child) => {
+    const kids: PMNode[] = [];
+    doc.forEach((c) => kids.push(c));
+    // Un bloque editado hereda el separador del que ocupaba su sitio (p. ej. el salto simple
+    // entre un párrafo y su fórmula), para que el cambio no se salga de su tramo.
+    const old = this.lastKids;
+    let a = 0;
+    while (a < kids.length && a < old.length && kids[a] === old[a]) a++;
+    let b = 0;
+    while (b < kids.length - a && b < old.length - a && kids[kids.length - 1 - b] === old[old.length - 1 - b]) b++;
+    const inherited = new Map<PMNode, string>();
+    if (kids.length === old.length) {
+      for (let k = a; k < kids.length - b; k++) {
+        const s = this.srcs.get(old[k]);
+        if (s) inherited.set(kids[k], s.sep);
+      }
+    }
+    const blocks: Block[] = kids.map((child) => {
       const s = this.srcs.get(child);
-      blocks.push(s ? { node: { type: child.type.name, attrs: child.attrs }, src: s.src, sep: s.sep } : { node: child.toJSON() as JNode });
+      return s ? { node: { type: child.type.name, attrs: child.attrs }, src: s.src, sep: s.sep } : { node: child.toJSON() as JNode, sep: inherited.get(child) };
     });
+    this.lastKids = kids;
     const out = serializar({ head: this.head, blocks, tail: this.tail });
     let k = 0;
     doc.forEach((child) => { this.srcs.set(child, { src: out.srcs[k], sep: out.seps[k] }); k++; });
@@ -136,6 +155,16 @@ export class Binding {
     }, ORIGIN);
     this.base = out.text;
     this.remote = moved;
+  }
+
+  /** Sustituye todo el texto (restaurar una versión) como cambio propio de la hoja: su Ctrl+Z lo deshace. */
+  replaceAll(text: string): void {
+    if (this.remote.length) this.pull();
+    this.undo.stopCapturing();
+    this.applyText(text, ORIGIN);
+    this.undo.stopCapturing();
+    // Lo escrito con el origen propio no pasa por el observador: se analiza aquí.
+    this.pull();
   }
 
   /** Cambia la cabecera (preámbulo): desde el diálogo «Formato». */
@@ -225,7 +254,9 @@ export class Binding {
     const same = (o: PMNode, k: number) => {
       if (o.eq(fresh[k])) return true;
       const s = this.srcs.get(o)?.src;
-      return !!s && s === (p.blocks[k].src ?? "");
+      const f = p.blocks[k].src ?? "";
+      // Un espacio al principio del párrafo va al separador al analizar: es el mismo bloque.
+      return !!s && (s === f || (!!f && s.replace(/^[ \t]+/, "") === f));
     };
 
     // Prefijo y sufijo comunes. Un párrafo vacío de la hoja no existe en el texto:
@@ -282,6 +313,8 @@ export class Binding {
       else starts.push(-1);
     });
     this.starts = starts;
+    this.lastKids = [];
+    view.state.doc.forEach((c) => this.lastKids.push(c));
     this.onRemote();
   }
 

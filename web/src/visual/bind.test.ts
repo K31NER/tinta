@@ -138,3 +138,43 @@ test("al azar: hoja y otro usuario a la vez, sin análisis entre medias, nada se
     bind.destroy();
   }
 });
+
+test("editar un bloque conserva su separador original (párrafo pegado a una fórmula)", () => {
+  const B = String.fromCharCode(92);
+  const text = [`${B}documentclass{article}`, `${B}begin{document}`, "", "Texto antes.", `${B}[`, "x^2", `${B}]`, "donde x es algo.", "", `${B}end{document}`, ""].join("\n");
+  const { a, typeSheet } = setup(text);
+  typeSheet("Texto", " Más.");
+  assert.ok(a.toString().includes(`Texto antes. Más.\n${B}[\nx^2\n${B}]\ndonde`), JSON.stringify(a.toString()));
+});
+
+test("un párrafo que empieza por espacio no se reemplaza bajo el cursor al llegar un cambio ajeno", () => {
+  const { a, bind, view, typeRemote } = setup();
+  let at = -1;
+  view.state.doc.forEach((c, off) => { if (at < 0 && c.textContent.startsWith("Segundo")) at = off + 1; });
+  view.dispatch(view.state.tr.insertText(" ", at));
+  bind.write(view.state.doc);
+  const before = view.state.doc.childCount;
+  let node = null as unknown;
+  view.state.doc.forEach((c) => { if (c.textContent === " Segundo párrafo.") node = c; });
+  typeRemote("Tercer párrafo.", " B");
+  bind.pull();
+  let kept = false;
+  view.state.doc.forEach((c) => { if (c === node) kept = true; });
+  assert.ok(kept, "el párrafo con espacio inicial se reemplazó");
+  assert.equal(view.state.doc.childCount, before);
+  assert.ok(a.toString().includes("\n Segundo párrafo.\n"), JSON.stringify(a.toString()));
+});
+
+test("restaurar una versión desde la hoja se deshace con su propio Ctrl+Z", () => {
+  const { a, bind, view, typeSheet } = setup();
+  typeSheet("Primer", " escrito");
+  const old = a.toString().replace(" escrito", "").replace("Tercer párrafo.", "Tercero cambiado.");
+  const before = a.toString();
+  bind.replaceAll(old);
+  assert.equal(a.toString(), old);
+  let seen = false;
+  view.state.doc.forEach((c) => { if (c.textContent === "Tercero cambiado.") seen = true; });
+  assert.ok(seen, "la hoja no muestra la versión restaurada");
+  bind.undo.undo();
+  assert.equal(a.toString(), before);
+});

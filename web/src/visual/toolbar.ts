@@ -138,7 +138,7 @@ export function buildToolbar(view: () => EditorView, act: ToolbarActions): { dom
     btn("Fórmula", icons.sigma(), () => act.formula()),
     btn("Gráfica a partir de datos", icons.chart(), () => act.chart()),
     btn("Diagrama", icons.diagram(), () => act.diagram()),
-    btn("Nota al pie", icons.footnote(), () => act.footnote()),
+    btn("Nota al pie", icons.footnote(), () => act.footnote(), (s) => ({ off: [N.caption, N.table_cell, N.table_header].includes(s.selection.$from.parent.type) })),
     btn(`Salto de página (${MOD}Enter)`, icons.pageBreak(), () => act.pageBreak()),
     btn(`Comentario (${MOD}Alt+M)`, icons.comment(), () => act.comment()),
     tableGroup,

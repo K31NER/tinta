@@ -101,9 +101,22 @@ export async function openSettings(onSaved?: (s: Settings) => void): Promise<voi
   themeSeg.append(...([["system", "Sistema", icons.gear()], ["light", "Claro", icons.sun()], ["dark", "Oscuro", icons.moon()]] as [Theme, string, Element][])
     .map(([t, label, icon]) => h("button", { type: "button", class: "seg", "data-t": t, onclick: () => { setTheme(t); paintTheme(); } }, icon, label)));
   paintTheme();
-  const sizeSel = h("select", { class: "field small", "aria-label": "Tamaño de la letra del código" },
-    ...CODE_SIZES.map((n) => h("option", { value: String(n), selected: n === getCodeSize() }, `${n} px`))) as HTMLSelectElement;
-  sizeSel.addEventListener("change", () => setCodeSize(Number(sizeSel.value)));
+  // Tamaño de letra: − 14 px + (a juego con el selector de tema; el desplegable nativo no se integra).
+  const sizeVal = h("span", { class: "stepper-val", "aria-live": "polite" });
+  const step = (d: number) => {
+    const i = CODE_SIZES.indexOf(getCodeSize()) + d;
+    if (i >= 0 && i < CODE_SIZES.length) { setCodeSize(CODE_SIZES[i]); paintSize(); }
+  };
+  const down = h("button", { type: "button", class: "seg", title: "Letra más pequeña", "aria-label": "Letra más pequeña", onclick: () => step(-1) }, icons.minus());
+  const up = h("button", { type: "button", class: "seg", title: "Letra más grande", "aria-label": "Letra más grande", onclick: () => step(1) }, icons.plus());
+  const paintSize = () => {
+    const n = getCodeSize(), i = CODE_SIZES.indexOf(n);
+    sizeVal.textContent = `${n} px`;
+    (down as HTMLButtonElement).disabled = i <= 0;
+    (up as HTMLButtonElement).disabled = i >= CODE_SIZES.length - 1;
+  };
+  paintSize();
+  const sizeSel = h("div", { class: "segmented stepper", role: "group", "aria-label": "Tamaño de la letra del código" }, down, sizeVal, up);
   const pdfDark = h("input", { type: "checkbox", checked: getPdfDark() }) as HTMLInputElement;
   pdfDark.addEventListener("change", () => setPdfDark(pdfDark.checked));
   const lookSec = h("section", { class: "settings-sec" },
