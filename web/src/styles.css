@@ -965,3 +965,18 @@ body.resizing .pdf-scroll, body.resizing .cm-editor { pointer-events: none; }
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
   .spinner { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
 }
+
+/* ── Proyecto nuevo: selector de modo ── */
+.new-project .mode-hint { margin: 6px 0 4px; }
+
+/* ── Modo Visual: diálogo Formato ── */
+.format-modal { width: min(560px, calc(100vw - 32px)); }
+.format-modal .look-row { flex-wrap: wrap; }
+.format-modal .look-row select.field { min-width: 220px; }
+.format-modal .seg button { white-space: nowrap; }
+.format-modal .format-sample-label { margin: 14px 0 6px; }
+.format-modal .format-sample {
+  background: #fff; color: #1a1a1a; border: 1px solid var(--border); border-radius: 8px;
+  padding: 14px 18px; max-height: 150px; overflow: auto;
+  font-family: var(--sheet-font); font-size: var(--sheet-size); line-height: var(--sheet-leading);
+}

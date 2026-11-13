@@ -60,19 +60,48 @@ const TEMPLATES: { id: string; name: string; desc: string }[] = [
   { id: "vacio", name: "En blanco", desc: "Solo lo mínimo para empezar" },
 ];
 
+// Plantillas del modo Visual.
+const VISUAL_TEMPLATES: { id: string; name: string; desc: string }[] = [
+  { id: "visual-blanco", name: "En blanco", desc: "Una hoja vacía para escribir" },
+  { id: "visual-trabajo", name: "Trabajo de clase", desc: "Título, índice, lista, tabla y referencias" },
+  { id: "visual-articulo", name: "Artículo", desc: "Título y secciones" },
+];
+
 /** Diálogo «Proyecto nuevo»: nombre y plantilla. */
 function askNewProject(inGroup: string | null): Promise<{ name: string; template: string } | null> {
   return new Promise((resolve) => {
-    let template = recall("tinta.template") ?? "articulo";
-    if (!TEMPLATES.some((t) => t.id === template)) template = "articulo";
+    let mode: "visual" | "codigo" = recall("tinta.mode") === "codigo" ? "codigo" : "visual";
+    const listFor = () => (mode === "visual" ? VISUAL_TEMPLATES : TEMPLATES);
+    const fallback = () => (mode === "visual" ? "visual-blanco" : "articulo");
+    let template = recall("tinta.template") ?? fallback();
+    if (!listFor().some((t) => t.id === template)) template = fallback();
     const input = h("input", { class: "field", placeholder: "Nombre del proyecto", "aria-label": "Nombre del proyecto", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
     const grid = h("div", { class: "tpl-grid", role: "radiogroup", "aria-label": "Plantilla" });
     const paint = () => { for (const b of grid.children) { const on = (b as HTMLElement).dataset.id === template; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); } };
-    grid.append(...TEMPLATES.map((t) => h("button", {
-      type: "button", class: "tpl", role: "radio", "data-id": t.id,
-      onclick: () => { template = t.id; paint(); input.focus(); },
-    }, h("strong", {}, t.name), h("span", {}, t.desc))));
-    paint();
+    const fillGrid = () => {
+      grid.replaceChildren(...listFor().map((t) => h("button", {
+        type: "button", class: "tpl", role: "radio", "data-id": t.id,
+        onclick: () => { template = t.id; paint(); input.focus(); },
+      }, h("strong", {}, t.name), h("span", {}, t.desc))));
+      paint();
+    };
+    const modeHint = h("p", { class: "muted small mode-hint" });
+    const modeSeg = h("div", { class: "segmented", role: "group", "aria-label": "Modo" });
+    const paintMode = () => {
+      for (const b of modeSeg.children) b.classList.toggle("on", (b as HTMLElement).dataset.m === mode);
+      modeHint.textContent = mode === "visual" ? "Escribes sobre la hoja, como en Word. Sin código." : "Escribes LaTeX con vista previa del PDF.";
+    };
+    const setMode = (m: "visual" | "codigo") => {
+      mode = m;
+      if (!listFor().some((t) => t.id === template)) template = fallback();
+      paintMode();
+      fillGrid();
+    };
+    modeSeg.append(
+      h("button", { type: "button", class: "seg", "data-m": "visual", onclick: () => setMode("visual") }, "Visual"),
+      h("button", { type: "button", class: "seg", "data-m": "codigo", onclick: () => setMode("codigo") }, "Código"));
+    paintMode();
+    fillGrid();
     let done = false;
     const finish = (v: { name: string; template: string } | null) => {
       if (done) return;
@@ -87,11 +116,15 @@ function askNewProject(inGroup: string | null): Promise<{ name: string; template
         const name = input.value.trim();
         if (!name) { input.focus(); return; }
         remember("tinta.template", template);
+        remember("tinta.mode", mode);
         finish({ name, template });
       } },
         h("h2", {}, "Proyecto nuevo"),
         inGroup ? h("p", { class: "muted" }, `Entrará en el grupo «${inGroup}».`) : null,
         input,
+        h("p", { class: "section-label" }, "Modo"),
+        modeSeg,
+        modeHint,
         h("p", { class: "section-label" }, "Plantilla"),
         grid,
         h("div", { class: "modal-actions" },

@@ -10,7 +10,129 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("carta", CARTA),
     ("cv", CV),
     ("vacio", VACIO),
+    ("visual-blanco", VISUAL_BLANCO),
+    ("visual-trabajo", VISUAL_TRABAJO),
+    ("visual-articulo", VISUAL_ARTICULO),
 ];
+
+// Plantillas del modo Visual: la primera línea es la marca de modo y el preámbulo
+// va entre marcas. El cuerpo solo usa formas que reconoce el analizador visual.
+
+/// Visual: hoja en blanco con bloque de título.
+const VISUAL_BLANCO: &str = r"% !TINTA modo=visual
+\documentclass[11pt,a4paper]{article}
+% !TINTA preámbulo (lo gestiona Tinta; lo que añadas debajo de «fin» se respeta)
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx,booktabs,xcolor,setspace,amsmath}
+\usepackage{hyperref}
+% !TINTA fin
+
+\begin{document}
+
+\title{Sin título}
+\author{}
+\date{\today}
+\maketitle
+
+Escribe aquí.
+
+\end{document}
+";
+
+/// Visual: trabajo de clase con índice, lista, tabla y referencias.
+const VISUAL_TRABAJO: &str = r"% !TINTA modo=visual
+\documentclass[12pt,a4paper]{article}
+% !TINTA preámbulo (lo gestiona Tinta; lo que añadas debajo de «fin» se respeta)
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx,booktabs,xcolor,setspace,amsmath}
+\usepackage{hyperref}
+% !TINTA fin
+
+\begin{document}
+
+\title{Título del trabajo}
+\author{Tu nombre}
+\date{\today}
+\maketitle
+
+\tableofcontents
+
+\newpage
+
+\section{Introducción}
+
+Presenta el tema del trabajo y explica qué vas a tratar. Puedes usar \textbf{negrita} y \textit{cursiva}.
+
+\section{Desarrollo}
+
+Desarrolla aquí las ideas principales. Por ejemplo, una fórmula en línea como $x^2$.
+
+\begin{itemize}
+  \item Primera idea
+  \item Segunda idea
+\end{itemize}
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Concepto & Cantidad & Valor \\
+    \midrule
+    Primero & 10 & 2,5 \\
+    Segundo & 20 & 4,0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Una tabla de ejemplo.}
+  \label{tab:ejemplo}
+\end{table}
+
+\section{Conclusiones}
+
+Resume lo más importante que has encontrado.
+
+\section{Referencias}
+
+\begin{itemize}
+  \item Apellido, N. (2020). Título del libro. Editorial.
+  \item Apellido, N. (2021). Título del artículo. Nombre de la revista.
+\end{itemize}
+
+\end{document}
+";
+
+/// Visual: artículo con tres secciones.
+const VISUAL_ARTICULO: &str = r"% !TINTA modo=visual
+\documentclass[11pt,a4paper]{article}
+% !TINTA preámbulo (lo gestiona Tinta; lo que añadas debajo de «fin» se respeta)
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx,booktabs,xcolor,setspace,amsmath}
+\usepackage{hyperref}
+% !TINTA fin
+
+\begin{document}
+
+\title{Título del artículo}
+\author{Tu nombre}
+\date{\today}
+\maketitle
+
+\section{Introducción}
+
+Plantea el problema y el objetivo del artículo.
+
+\section{Desarrollo}
+
+Expón los argumentos y resultados, con \textbf{énfasis} donde haga falta.
+
+\section{Conclusiones}
+
+Cierra con las ideas principales.
+
+\end{document}
+";
 
 /// Contenido de una plantilla (`None` si el identificador no existe).
 pub fn get(id: &str) -> Option<&'static str> {
