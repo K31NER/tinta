@@ -5,6 +5,7 @@ import { askConfirm } from "./ui";
 import { saveUserName } from "./collab";
 import { h } from "./dom";
 import { icons } from "./icons";
+import { CODE_SIZES, getCodeSize, getPdfDark, getTheme, setCodeSize, setPdfDark, setTheme, type Theme } from "./theme";
 
 const KEYS_URL = "https://openrouter.ai/keys";
 
@@ -94,6 +95,23 @@ export async function openSettings(onSaved?: (s: Settings) => void): Promise<voi
     onSaved?.(current);
   };
 
+  // Apariencia: se aplica al momento y se guarda en este navegador.
+  const themeSeg = h("div", { class: "segmented", role: "group", "aria-label": "Tema" });
+  const paintTheme = () => { for (const b of themeSeg.children) b.classList.toggle("on", (b as HTMLElement).dataset.t === getTheme()); };
+  themeSeg.append(...([["system", "Sistema", icons.gear()], ["light", "Claro", icons.sun()], ["dark", "Oscuro", icons.moon()]] as [Theme, string, Element][])
+    .map(([t, label, icon]) => h("button", { type: "button", class: "seg", "data-t": t, onclick: () => { setTheme(t); paintTheme(); } }, icon, label)));
+  paintTheme();
+  const sizeSel = h("select", { class: "field small", "aria-label": "Tamaño de la letra del código" },
+    ...CODE_SIZES.map((n) => h("option", { value: String(n), selected: n === getCodeSize() }, `${n} px`))) as HTMLSelectElement;
+  sizeSel.addEventListener("change", () => setCodeSize(Number(sizeSel.value)));
+  const pdfDark = h("input", { type: "checkbox", checked: getPdfDark() }) as HTMLInputElement;
+  pdfDark.addEventListener("change", () => setPdfDark(pdfDark.checked));
+  const lookSec = h("section", { class: "settings-sec" },
+    h("p", { class: "section-label" }, "Apariencia"),
+    h("div", { class: "look-row" }, h("span", {}, "Tema"), themeSeg),
+    h("div", { class: "look-row" }, h("span", {}, "Letra del código"), sizeSel),
+    h("label", { class: "look-row" }, h("span", {}, "PDF en oscuro cuando el tema es oscuro", h("span", { class: "muted small" }, " · solo cambia cómo se ve aquí, no el archivo")), pdfDark));
+
   const saveBtn = h("button", { class: "btn primary" }, "Guardar");
   // Aplicación: dónde están los proyectos y, en la app instalada, desinstalar.
   const appSec = h("section", { class: "settings-sec", hidden: true });
@@ -122,6 +140,7 @@ export async function openSettings(onSaved?: (s: Settings) => void): Promise<voi
       nameInput,
       h("p", { class: "muted small" }, "Aparece junto a tu cursor cuando colaboras."),
     ),
+    lookSec,
     h("section", { class: "settings-sec" },
       h("p", { class: "section-label" }, icons.sparkle(), " Asistente de IA"),
       h("p", { class: "muted small" },

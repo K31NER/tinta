@@ -47,6 +47,9 @@ pub struct Compiler {
     last_ok: Mutex<HashSet<PathBuf>>,
     /// Proyectos en los que convertir los PNG a PDF no funcionó.
     no_fast_png: Mutex<HashSet<PathBuf>>,
+    /// Resultado de la validación de seguridad por archivo de la copia aislada,
+    /// con el hash de su contenido: lo que no cambió no se vuelve a analizar.
+    checked: Arc<Mutex<HashMap<PathBuf, (u64, Vec<texcheck::Violation>)>>>,
 }
 
 /// Archivos intermedios de LaTeX que se reaprovechan entre compilaciones.
@@ -95,6 +98,7 @@ impl Compiler {
             tex_check,
             last_ok: Mutex::new(HashSet::new()),
             no_fast_png: Mutex::new(HashSet::new()),
+            checked: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -179,12 +183,20 @@ impl Compiler {
             if self.tex_check {
                 let sb = sandbox.clone();
                 let files = synced.files.clone();
+                let checked = self.checked.clone();
                 let violations = tokio::task::spawn_blocking(move || {
                     let mut v = Vec::new();
                     for f in files.iter().filter(|f| !texcheck::is_binary_ext(f)) {
-                        if let Ok(bytes) = std::fs::read(sb.join(f)) {
-                            v.extend(texcheck::check_source(f, &String::from_utf8_lossy(&bytes)));
-                        }
+                        let path = sb.join(f);
+                        let Ok(bytes) = std::fs::read(&path) else { continue };
+                        let hash = crate::collab::room::content_hash(&bytes);
+                        let hit = checked.lock().unwrap().get(&path).filter(|(h, _)| *h == hash).map(|(_, found)| found.clone());
+                        let found = hit.unwrap_or_else(|| {
+                            let found = texcheck::check_source(f, &String::from_utf8_lossy(&bytes));
+                            checked.lock().unwrap().insert(path, (hash, found.clone()));
+                            found
+                        });
+                        v.extend(found);
                     }
                     v
                 })

@@ -94,6 +94,8 @@ impl Room {
         let bytes = std::fs::read(path)?;
         let initial = String::from_utf8(bytes.clone())
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "el archivo no es UTF-8"))?;
+        // Historial: el estado con el que se empieza a editar.
+        crate::history::snapshot(project, rel, &initial, false);
         let doc = Doc::new();
         let text = doc.get_or_insert_text(TEXT_NAME);
         {
@@ -214,6 +216,7 @@ impl Room {
             *self.disk.lock().unwrap() = previous;
             return Err(e);
         }
+        crate::history::snapshot(&self.project, &self.rel, &content, false);
         Ok(true)
     }
 

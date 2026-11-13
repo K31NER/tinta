@@ -1,11 +1,11 @@
 // Visor del PDF en una ventana aparte: lectura continua o modo presentación
 // (una página a pantalla completa). Se actualiza solo cada vez que se compila.
 import * as pdfjs from "pdfjs-dist";
-import { fetchPdf } from "./api";
+import { appInfo, fetchPdf, saveToDownloads } from "./api";
 import { projectEvents } from "./collab";
 import { h } from "./dom";
 import { icons } from "./icons";
-import { PdfView, pdfZoomControl } from "./pdf";
+import { PdfView, pdfFindControl, pdfZoomControl } from "./pdf";
 
 export async function renderViewer(root: HTMLElement, project: string): Promise<void> {
   document.title = `${project} · PDF`;
@@ -13,6 +13,20 @@ export async function renderViewer(root: HTMLElement, project: string): Promise<
   const enc = encodeURIComponent(project);
 
   const continuous = new PdfView();
+  const finder = pdfFindControl(continuous);
+  const stage = h("div", { class: "pdf-stage" }, continuous.el, finder.bar);
+  // App de escritorio: guardar directamente en Descargas (la descarga del WebView fallaba en macOS).
+  let desktop = false;
+  void appInfo().then((i) => { desktop = i.desktop; }, () => {});
+  const download = h("a", { class: "btn ghost", href: `/api/projects/${enc}/pdf?download=true`, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download());
+  download.addEventListener("click", (e) => {
+    if (!desktop) return;
+    e.preventDefault();
+    download.title = "Guardando en Descargas…";
+    saveToDownloads(project, "pdf").then(
+      (r) => { download.title = `Guardado en Descargas: ${r.name}`; },
+      (err) => { download.title = "Descargar PDF"; window.alert((err as Error).message); });
+  });
   const slide = h("div", { class: "slide-stage", hidden: true });
   const canvas = h("canvas");
   slide.append(canvas);
@@ -27,11 +41,12 @@ export async function renderViewer(root: HTMLElement, project: string): Promise<
     h("button", { class: "btn ghost", title: "Página siguiente (→, espacio)", onclick: () => go(1) }, icons.next()),
     h("span", { class: "spacer" }),
     pdfZoomControl(continuous),
+    finder.button,
     modeBtn,
     h("button", { class: "btn ghost", title: "Pantalla completa (F)", onclick: () => void toggleFullscreen() }, icons.fullscreen()),
-    h("a", { class: "btn ghost", href: `/api/projects/${enc}/pdf?download=true`, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download()),
+    download,
   );
-  root.replaceChildren(h("div", { class: "viewer" }, bar, continuous.el, slide));
+  root.replaceChildren(h("div", { class: "viewer" }, bar, stage, slide));
 
   let data: ArrayBuffer | null = null;
   let doc: pdfjs.PDFDocumentProxy | null = null;
@@ -88,12 +103,14 @@ export async function renderViewer(root: HTMLElement, project: string): Promise<
     presenting = on;
     if (!on) page = Math.min(page, pages() || 1);
     document.body.classList.toggle("presenting", on);
+    // La página que se estaba leyendo (antes de ocultar la lectura continua).
+    if (on) page = continuous.currentPage || 1;
     slide.hidden = !on;
-    continuous.el.hidden = on;
+    stage.hidden = on;
     modeBtn.classList.toggle("on", on);
     modeBtn.lastChild!.textContent = on ? "Lectura" : "Presentación";
     modeBtn.title = on ? "Volver a lectura continua (P)" : "Modo presentación: una página a pantalla completa (P)";
-    if (on) { page = visiblePage(); void drawSlide(); } else requestAnimationFrame(() => scrollToPage(page));
+    if (on) void drawSlide(); else requestAnimationFrame(() => scrollToPage(page));
     updateCounter();
   };
   modeBtn.addEventListener("click", () => setPresenting(!presenting));

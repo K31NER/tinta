@@ -35,7 +35,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
     if (!e.isIntersecting) continue;
     thumbObserver.unobserve(e.target);
     const el = e.target as HTMLElement;
-    void import("./thumb").then(({ pdfThumb }) => pdfThumb(el.dataset.name!, Number(el.dataset.modified))).then((url) => {
+    void import("./thumb").then(({ pdfThumb }) => pdfThumb(el.dataset.name!)).then((url) => {
       if (!url) return;
       const img = h("img", { src: url, alt: "", draggable: "false" });
       el.replaceChildren(img);
@@ -48,6 +48,61 @@ const thumb = (p: Proj, cls: string) => {
   thumbObserver.observe(el);
   return el;
 };
+
+// Plantillas para un proyecto nuevo (las define el servidor: src/templates.rs).
+const TEMPLATES: { id: string; name: string; desc: string }[] = [
+  { id: "articulo", name: "Artículo", desc: "Título, secciones y una fórmula" },
+  { id: "trabajo", name: "Trabajo de clase", desc: "Portada, índice, tabla y referencias" },
+  { id: "informe", name: "Informe o tesis", desc: "Capítulos, resumen e índice" },
+  { id: "presentacion", name: "Presentación", desc: "Diapositivas con Beamer" },
+  { id: "carta", name: "Carta", desc: "Carta formal con firma" },
+  { id: "cv", name: "Currículum", desc: "Una página, por secciones" },
+  { id: "vacio", name: "En blanco", desc: "Solo lo mínimo para empezar" },
+];
+
+/** Diálogo «Proyecto nuevo»: nombre y plantilla. */
+function askNewProject(inGroup: string | null): Promise<{ name: string; template: string } | null> {
+  return new Promise((resolve) => {
+    let template = recall("tinta.template") ?? "articulo";
+    if (!TEMPLATES.some((t) => t.id === template)) template = "articulo";
+    const input = h("input", { class: "field", placeholder: "Nombre del proyecto", "aria-label": "Nombre del proyecto", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
+    const grid = h("div", { class: "tpl-grid", role: "radiogroup", "aria-label": "Plantilla" });
+    const paint = () => { for (const b of grid.children) { const on = (b as HTMLElement).dataset.id === template; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); } };
+    grid.append(...TEMPLATES.map((t) => h("button", {
+      type: "button", class: "tpl", role: "radio", "data-id": t.id,
+      onclick: () => { template = t.id; paint(); input.focus(); },
+    }, h("strong", {}, t.name), h("span", {}, t.desc))));
+    paint();
+    let done = false;
+    const finish = (v: { name: string; template: string } | null) => {
+      if (done) return;
+      done = true;
+      dlg.close();
+      dlg.remove();
+      resolve(v);
+    };
+    const dlg = h("dialog", { class: "modal new-project" },
+      h("form", { onsubmit: (e: Event) => {
+        e.preventDefault();
+        const name = input.value.trim();
+        if (!name) { input.focus(); return; }
+        remember("tinta.template", template);
+        finish({ name, template });
+      } },
+        h("h2", {}, "Proyecto nuevo"),
+        inGroup ? h("p", { class: "muted" }, `Entrará en el grupo «${inGroup}».`) : null,
+        input,
+        h("p", { class: "section-label" }, "Plantilla"),
+        grid,
+        h("div", { class: "modal-actions" },
+          h("button", { type: "button", class: "btn", onclick: () => finish(null) }, "Cancelar"),
+          h("button", { type: "submit", class: "btn primary" }, "Crear"))));
+    dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+    document.body.append(dlg);
+    dlg.showModal();
+    input.focus();
+  });
+}
 
 export async function renderHome(root: HTMLElement): Promise<void> {
   document.title = "Tinta";
@@ -101,11 +156,12 @@ export async function renderHome(root: HTMLElement): Promise<void> {
 
   const newProject = async () => {
     const inGroup = filter.startsWith("g:") ? filter.slice(2) : null;
-    const name = await askText("Proyecto nuevo", { label: inGroup ? `Entrará en el grupo «${inGroup}».` : "Nombre del proyecto:", value: "", ok: "Crear" });
-    if (!name) return;
+    const made = await askNewProject(inGroup);
+    if (!made) return;
+    const { name, template } = made;
     err.textContent = "";
     try {
-      await createProject(name);
+      await createProject(name, template);
       if (inGroup) await saveOrganize({ ...org, groups: org.groups.map((x) => x.name === inGroup ? { ...x, projects: [...x.projects, name] } : x) }).catch(() => {});
       location.href = `/p/${encodeURIComponent(name)}`;
     } catch (ex) {
@@ -164,7 +220,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     const n = await askText("Renombrar proyecto", { label: "La carpeta del proyecto se renombrará también en el disco.", value: name, ok: "Renombrar" });
     if (!n || n === name) return;
     err.textContent = "";
-    try { await renameProject(name, n); void import("./thumb").then((t) => t.forgetThumb(name)); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+    try { await renameProject(name, n); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
   };
   const remove = async (name: string) => {
     const ok = await askConfirm(`¿Eliminar «${name}»?`,
@@ -172,7 +228,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
       "Mover a la papelera", true);
     if (!ok) return;
     err.textContent = "";
-    try { await deleteProject(name); void import("./thumb").then((t) => t.forgetThumb(name)); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+    try { await deleteProject(name); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
   };
   const download = (name: string) => {
     const a = h("a", { href: exportUrl(name), download: `${name}.zip` });

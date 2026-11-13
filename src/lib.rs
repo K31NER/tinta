@@ -4,14 +4,17 @@ pub mod collab;
 pub mod compile;
 pub mod config;
 pub mod deps;
+pub mod history;
 pub mod import;
 pub mod organize;
 pub mod paths;
 pub mod projects;
 pub mod remote;
 pub mod server;
+pub mod search;
 pub mod symbols;
 pub mod synctex;
+pub mod templates;
 pub mod tunnel;
 pub mod voice;
 

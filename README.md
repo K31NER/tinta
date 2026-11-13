@@ -46,7 +46,7 @@ Sigue necesitando `tectonic`, y `cloudflared` para invitar (ver *Requisitos*). E
 
 - **Si abres la app dos veces,** se enfoca la ventana que ya estaba abierta.
 - **Si el puerto 4646 está ocupado** (por ejemplo, porque `tinta` está abierto en una terminal), la app usa el siguiente puerto libre.
-- **El botón de descargar** guarda el PDF en tu carpeta *Descargas* y lo abre.
+- **El botón de descargar** guarda el PDF en tu carpeta *Descargas* y lo abre; **Exportar** guarda ahí el `.zip` y lo señala en el Explorador o el Finder. Lo escribe Tinta directamente, sin pasar por la descarga del WebView.
 
 ### Programa de terminal: binario ya compilado
 
@@ -112,6 +112,9 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 
 ### En la portada
 
+- **Proyecto nuevo:** *Nuevo* pide el nombre y una **plantilla**: artículo, trabajo de clase (portada, índice, tabla y referencias), informe o tesis, presentación (Beamer), carta, currículum o en blanco.
+- **Miniaturas:** se guardan dentro de cada proyecto (`.tinta/thumb.jpg`) y se rehacen solas cuando cambia el PDF.
+
 - **Vista:** cuadrícula con la primera página del último PDF compilado de cada proyecto, o lista (ordenable por nombre o por fecha). El botón está junto al buscador y se recuerda. **/** o **Ctrl+K** llevan al buscador.
 - **Barra lateral:** *Todos los proyectos* los muestra todos juntos; *Favoritos* y cada grupo filtran. Abajo están la carpeta de proyectos y **Configuración**.
 - **Favoritos:** la estrella de cada proyecto. Los favoritos salen siempre los primeros de la lista.
@@ -127,21 +130,36 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 | Ir del código al PDF | **Alt+Enter** (una vez). Con el botón de la diana encima del PDF, Tinta *sigue el cursor*: la parte del PDF de la línea donde escribes queda marcada en azul |
 | Eliminar un archivo o carpeta | Botón de papelera al pasar el ratón, o clic derecho → *Eliminar*. Va a la Papelera del sistema (se puede recuperar). No se puede borrar lo que alguien está editando |
 | Ir del PDF al código | **doble clic** en el PDF |
-| Ir a un error | clic en el error, en el panel de debajo del PDF |
+| Ir a un error | clic en el error, en el panel de debajo del PDF. Los errores y advertencias del archivo abierto salen además **subrayados en el código**, con un punto en el margen; al pasar el ratón se ve el mensaje |
+| Cambiar el tamaño de los paneles | arrastra el borde entre archivos, código y PDF (doble clic: tamaño por defecto). El botón de la izquierda de la barra de herramientas oculta el panel de archivos. Se recuerda |
 | Nueva carpeta | botón de carpeta del panel *Archivos* (p. ej. `figuras`); queda como **destino** |
 | Elegir carpeta destino | clic en una carpeta: lo que crees o subas irá ahí (× para volver a la raíz) |
 | Nuevo archivo | botón ➕ del panel *Archivos* (se crea en la carpeta destino) |
+| Renombrar o mover | clic derecho en un archivo o carpeta → *Renombrar o mover…* y escribe la ruta nueva (p. ej. `capitulos/intro.tex`). No pisa nada: si ya existe, avisa |
+| Ir a un archivo | **Ctrl/Cmd+P** (o la lupa de la barra de herramientas): escribe parte del nombre y Enter |
+| Buscar en todo el proyecto | **Ctrl/Cmd+Mayús+F**: busca en todos los archivos de texto; Enter salta a la coincidencia. **Tab** cambia entre archivos y búsqueda |
 | Subir imágenes | botón ⬆ o arrastrarlas al panel *Archivos* (PNG, JPG, PDF, EPS); soltarlas **sobre una carpeta** las mete en ella |
 | Citar o referenciar | escribe `\ref{` o `\cite{` y elige de la lista (etiquetas `\label` del proyecto y entradas de los `.bib`) |
 | Moverse por el documento | panel *Esquema*: secciones en orden de lectura (sigue `\input`/`\include`); clic para saltar |
 | Contar palabras | encima del PDF, junto al número de páginas (cuenta el texto del PDF compilado) |
 | Ver el PDF en otra ventana | botón ↗ encima del PDF: lectura continua o **presentación** (una página a pantalla completa; ← → o clic para pasar, **P** cambia de modo, **F** pantalla completa). Se actualiza sola al compilar. Mientras está abierta, el editor oculta su vista previa y el código ocupa ese espacio (botón *PDF en otra ventana* arriba para verla igualmente); al cerrarla, vuelve |
 | Ocultar advertencias | *Ocultar advertencias* en el panel de debajo del PDF (los errores se siguen viendo; se recuerda) |
+| Acercar o alejar el PDF | **Ctrl/Cmd + rueda**, pellizco en el touchpad, **Ctrl/Cmd con + − 0** (con el puntero sobre el PDF) o el control de zoom de la barra. El zoom se centra en el puntero |
+| Buscar en el PDF | botón 🔍 encima del PDF o **Ctrl/Cmd+F** (fuera del código). No distingue mayúsculas ni tildes; **Enter** y **Mayús+Enter** pasan de una coincidencia a otra |
+| Copiar texto del PDF | selecciónalo con el ratón, como en cualquier visor |
 | Descargar el PDF | botón ⬇ encima del PDF |
 | Exportar el proyecto en `.zip` | **Exportar** en la barra superior, o *Exportar en .zip* en el menú ⋯ del proyecto en la portada |
 | Cambiar tu nombre visible | clic en tu avatar (arriba a la derecha) |
 
-Renombrar archivos se hace en el explorador o Finder: Tinta detecta el cambio.
+También puedes renombrar o mover archivos en el Explorador o el Finder: Tinta detecta el cambio.
+
+#### Más ayudas al escribir
+
+- **Autocompletado.** Al escribir un comando (`\sec…`) salen los habituales con una breve descripción; `\begin{` ofrece los entornos y escribe también su `\end{…}` y lo de dentro (una figura con su `\caption`, una tabla con `booktabs`…); y `\includegraphics{`, `\input{` o `\bibliography{` ofrecen los archivos del proyecto. **Tab** pasa de un hueco al siguiente; **Ctrl+Espacio** lo abre a mano.
+- **Pegar imágenes.** Pega una captura (Ctrl+V) o suelta una imagen sobre el código: se sube a `figuras/`, se inserta su `\includegraphics` y, si falta, se añade `graphicx`.
+- **Comentarios.** El botón del bocadillo (o **Ctrl+Alt+M**) deja una nota sobre la línea del cursor. Es una línea del propio documento, `% NOTA [autor · fecha]: texto`: LaTeX la ignora, la ven al instante todos los que editan y viaja con el archivo. El panel *Comentarios* las lista; ✓ la resuelve (la borra).
+- **Corrector ortográfico.** El botón *A✓* activa el corrector del sistema (el de Windows o macOS, en español). Subraya también algunos comandos de LaTeX: es el corrector del navegador, no uno hecho para LaTeX.
+- **Historial de versiones.** El botón del reloj muestra las copias del archivo abierto: Tinta guarda una al abrirlo y, mientras se edita, una cada 5 minutos como mucho (hasta 120 por archivo, en `.tinta/history` dentro del proyecto). Al elegir una se ve qué ha cambiado desde entonces y se puede restaurar (Ctrl+Z lo deshace). Solo para ti: los invitados no tienen acceso.
 
 ### Herramientas (barra encima del código)
 
@@ -161,6 +179,7 @@ Barra de chat bajo el código (solo en tu equipo; los invitados no la ven). Func
 
 - Pídele cosas como «cambia el título», «añade un resumen al inicio», «haz una tabla con estos datos» o «pon aquí la foto `tienda.png` que está en *figuras*». Lo nuevo se inserta donde está el cursor.
 - **Selección.** Si seleccionas un trozo antes de escribir, aparece arriba como «Selección» y el asistente modifica solo eso. La ✕ la descarta.
+- **Revisar antes de aplicar.** El ojo de la cabecera del asistente cambia el modo: activado, el asistente enseña los cambios (en rojo lo que quita, en verde lo que pone) y no toca el documento hasta que pulsas *Aplicar*; desactivado, los aplica directamente y *Ver los cambios* los muestra después.
 - Cada respuesta muestra cuántos cambios aplicó y en qué archivo, con **Deshacer** (y luego Rehacer). Solo deshace lo que hizo el asistente; lo que escribiste tú se queda. Si usa `\includegraphics`, `booktabs`, `amsmath`… y falta el paquete, añade el `\usepackage` al preámbulo y lo dice.
 - **Autoreparar.** Cuando la compilación tiene errores o advertencias, el panel de problemas muestra el botón *Autoreparar*. El asistente abre el archivo donde está el problema, lo corrige con cambios mínimos y Tinta recompila sola. Las advertencias que no conviene forzar (una caja un poco ancha, por ejemplo) solo las comenta.
 - **Ctrl+I** lleva al chat. **Enter** envía, **Mayús+Enter** hace salto de línea, **Esc** detiene la respuesta. La conversación de cada proyecto se guarda en este navegador; **+** empieza una nueva.
@@ -190,6 +209,10 @@ Para que recompilar sea rápido, Tinta usa dos atajos en su copia aislada (nunca
 
 En un documento de 4 páginas con una foto de 2,2 MB, recompilar bajó de unos 3,8 s a 0,9 s.
 
+
+### Apariencia
+
+En la portada, **Configuración → Apariencia**: tema (el del sistema, claro u oscuro), tamaño de la letra del código y *PDF en oscuro* (invierte los colores del PDF en pantalla cuando el tema es oscuro; el archivo no cambia). Se guarda en el navegador y se aplica al momento.
 
 ### Configuración
 

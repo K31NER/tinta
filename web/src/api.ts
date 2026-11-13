@@ -31,11 +31,11 @@ export async function listProjects(): Promise<{ projects: ProjectInfo[]; root: s
   return (await check(await fetch("/api/projects"))).json();
 }
 
-export async function createProject(name: string): Promise<void> {
+export async function createProject(name: string, template?: string): Promise<void> {
   await check(await fetch("/api/projects", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, template }),
   }));
 }
 
@@ -150,6 +150,35 @@ export interface AppInfo { desktop: boolean; uninstall: "windows" | "macos" | nu
 
 export async function appInfo(): Promise<AppInfo> {
   return (await check(await fetch("/api/app"))).json();
+}
+
+/** Renombra o mueve un archivo o carpeta del proyecto (no pisa nada). */
+export async function moveEntry(name: string, from: string, to: string): Promise<string> {
+  const r = await check(await fetch(`${p(name)}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ from, to }) }));
+  return (await r.json()).path;
+}
+
+export interface SearchHit { file: string; line: number; col: number; text: string; at: number; len: number }
+
+/** Busca un texto en todos los archivos de texto del proyecto. */
+export async function searchProject(name: string, q: string): Promise<{ hits: SearchHit[]; more: boolean }> {
+  return (await check(await fetch(`${p(name)}/search?q=${encodeURIComponent(q)}`))).json();
+}
+
+export interface HistoryVersion { id: number; size: number }
+export interface DiffLine { tag: "eq" | "del" | "ins"; text: string }
+
+export async function historyList(name: string, path: string): Promise<{ versions: HistoryVersion[] }> {
+  return (await check(await fetch(`${p(name)}/history?path=${encodeURIComponent(path)}`))).json();
+}
+
+export async function historyVersion(name: string, path: string, id: number): Promise<{ text: string; diff: DiffLine[] }> {
+  return (await check(await fetch(`${p(name)}/history/version?path=${encodeURIComponent(path)}&id=${id}`))).json();
+}
+
+/** App de escritorio: guarda el PDF o el .zip del proyecto en la carpeta Descargas y lo muestra. */
+export async function saveToDownloads(name: string, what: "pdf" | "zip"): Promise<{ name: string; path: string }> {
+  return (await check(await fetch(`/api/projects/${encodeURIComponent(name)}/save?what=${what}`, { method: "POST" }))).json();
 }
 
 export async function uninstallApp(): Promise<void> {

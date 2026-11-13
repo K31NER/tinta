@@ -1,14 +1,15 @@
 // Vista: espacio de trabajo de un proyecto (archivos + editor colaborativo + PDF).
 import { EditorView, basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { tags as t } from "@lezer/highlight";
+import { lintGutter, setDiagnostics, type Diagnostic as LintDiagnostic } from "@codemirror/lint";
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
-  compile, createFolder, deleteEntry, exportUrl, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
+  appInfo, compile, createFolder, deleteEntry, exportUrl, moveEntry, saveToDownloads, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
   type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
@@ -21,34 +22,29 @@ import { DATA_EXT } from "./tools/data";
 import { openDiagramTool } from "./tools/diagram";
 import { openFormulaTool } from "./tools/formula";
 import { icons } from "./icons";
-import { PdfView, pdfZoomControl } from "./pdf";
+import { PdfView, pdfFindControl, pdfZoomControl } from "./pdf";
 import { latexAssist, ProjectSymbols } from "./assist";
 import { createAssistant, type AssistantDock } from "./assistant";
 import { micButton, unloadVoice } from "./voice";
+import { findNotes, noteLine, notesExtension } from "./notes";
+import { openPalette, type PaletteMode } from "./palette";
+import { openHistory } from "./history";
+import { isDark, onThemeChange } from "./theme";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|txt|md|bbx|cbx|def|cfg)$/i;
 const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
 const MMD_EXT = /\.mmd$/i;
-const dark = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
 
-// Colores del código: suaves y con poco contraste entre sí, para leer durante horas.
-const lightHighlight = HighlightStyle.define([
-  { tag: t.keyword, color: "#8a4fd8" },
-  { tag: [t.tagName, t.typeName], color: "#2563c9" },
-  { tag: t.atom, color: "#b4572e" },
-  { tag: t.bracket, color: "#8e8e93" },
-  { tag: t.comment, color: "#9a9aa0", fontStyle: "italic" },
-  { tag: [t.number, t.string], color: "#2f8a55" },
-  { tag: t.variableName, color: "#b4572e" },
-]);
-const darkHighlight = HighlightStyle.define([
-  { tag: t.keyword, color: "#c3a6ff" },
-  { tag: [t.tagName, t.typeName], color: "#7fb2ff" },
-  { tag: t.atom, color: "#f0b88a" },
-  { tag: t.bracket, color: "#7c7c84" },
-  { tag: t.comment, color: "#6e6e78", fontStyle: "italic" },
-  { tag: [t.number, t.string], color: "#9ad3a0" },
-  { tag: t.variableName, color: "#f0b88a" },
+// Colores del código: variables CSS (--syn-*, en styles.css), suaves y con poco
+// contraste entre sí para leer durante horas. Cambian solas con el tema.
+const highlight = HighlightStyle.define([
+  { tag: t.keyword, color: "var(--syn-keyword)" },
+  { tag: [t.tagName, t.typeName], color: "var(--syn-tag)" },
+  { tag: t.atom, color: "var(--syn-atom)" },
+  { tag: t.bracket, color: "var(--syn-bracket)" },
+  { tag: t.comment, color: "var(--syn-comment)", fontStyle: "italic" },
+  { tag: [t.number, t.string], color: "var(--syn-string)" },
+  { tag: t.variableName, color: "var(--syn-atom)" },
 ]);
 const editorTheme = (isDark: boolean) => [
   EditorView.theme({
@@ -61,7 +57,7 @@ const editorTheme = (isDark: boolean) => [
     ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, #ffcc00 30%, transparent)" },
     ".cm-foldPlaceholder": { backgroundColor: "var(--bg-hover)", border: "none", color: "var(--muted)" },
   }, { dark: isDark }),
-  syntaxHighlighting(isDark ? darkHighlight : lightHighlight),
+  syntaxHighlighting(highlight),
 ];
 
 export async function renderEditor(root: HTMLElement, project: string): Promise<void> {
@@ -128,6 +124,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const compileBtn = h("button", { class: "btn primary", title: "Compilar (Ctrl+S)" }, icons.play(), "Compilar");
   const fileList = h("ul", { class: "file-list" });
   const outlineList = h("ul", { class: "outline" });
+  const notesHead = h("div", { class: "sidebar-head outline-head", hidden: true }, h("p", { class: "section-label" }, "Comentarios"));
+  const notesList = h("ul", { class: "notes" });
   const sym = new ProjectSymbols(project);
   // Carpeta destino: donde se crean archivos/carpetas y se suben imágenes (clic en una carpeta para elegirla).
   let targetDir = "";
@@ -151,18 +149,39 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     h("p", { class: "sidebar-hint needs-edit" }, "Arrastra aquí imágenes para subirlas."),
     h("div", { class: "sidebar-head outline-head" }, h("p", { class: "section-label" }, "Esquema")),
     outlineList,
+    notesHead, notesList,
   );
   const editorHost = h("div", { class: "editor-host" }, h("div", { class: "loading" }, "Cargando…"));
-  const toolBtn = (label: string, title: string, icon: string, run: () => void) => {
-    const b = h("button", { class: "tool-btn", title, onclick: run });
-    b.innerHTML = `<span class="tool-ico">${icon}</span>`;
-    b.append(label);
-    return b;
+  const toolBtn = (label: string, title: string, icon: Element, run: () => void, cls = "needs-edit") =>
+    h("button", { class: `tool-btn ${cls}`, title, "aria-label": title, onclick: run }, h("span", { class: "tool-ico" }, icon), label || null);
+  // Ortografía: el corrector del sistema (subraya en rojo; clic derecho para ver sugerencias).
+  let spell = (() => { try { return localStorage.getItem("tinta.spell") === "1"; } catch { return false; } })();
+  const spellBox = new Compartment();
+  const themeBox = new Compartment();
+  const spellAttrs = () => EditorView.contentAttributes.of(spell ? { spellcheck: "true", lang: "es", autocorrect: "off" } : { spellcheck: "false" });
+  const spellBtn = toolBtn("", "", icons.spell(), () => {
+    spell = !spell;
+    try { localStorage.setItem("tinta.spell", spell ? "1" : "0"); } catch { /* sin almacenamiento */ }
+    paintSpell();
+    if (session) view.dispatch({ effects: spellBox.reconfigure(spellAttrs()) });
+  }, "icon-only");
+  const paintSpell = () => {
+    spellBtn.classList.toggle("on", spell);
+    spellBtn.setAttribute("aria-pressed", String(spell));
+    spellBtn.title = spell ? "Corrector ortográfico activado (clic para desactivar)" : "Corrector ortográfico: subraya las palabras mal escritas (usa el diccionario del sistema)";
   };
-  const toolbar = h("div", { class: "editor-tools needs-edit" },
-    toolBtn("Fórmula", "Escribir una fórmula con vista previa (paleta de símbolos)", "∑", () => void openFormulaTool(toolCtx)),
-    toolBtn("Gráfica", "Crear una gráfica a partir de CSV, JSON, Excel o Parquet", "▥", () => void openChartTool(toolCtx)),
-    toolBtn("Diagrama", "Dibujar un diagrama de flujo, secuencia, estados… (sintaxis Mermaid)", "◇", () => void openDiagramTool(toolCtx)),
+  paintSpell();
+  const sideBtn = h("button", { class: "tool-btn side-toggle", title: "Mostrar u ocultar el panel de archivos", "aria-label": "Mostrar u ocultar el panel de archivos", onclick: () => toggleSide() }, icons.sidebar());
+  const toolbar = h("div", { class: "editor-tools" },
+    sideBtn,
+    toolBtn("Fórmula", "Escribir una fórmula con vista previa (paleta de símbolos)", icons.sigma(), () => void openFormulaTool(toolCtx)),
+    toolBtn("Gráfica", "Crear una gráfica a partir de CSV, JSON, Excel o Parquet", icons.chart(), () => void openChartTool(toolCtx)),
+    toolBtn("Diagrama", "Dibujar un diagrama de flujo, secuencia, estados… (sintaxis Mermaid)", icons.diagram(), () => void openDiagramTool(toolCtx)),
+    h("span", { class: "spacer" }),
+    toolBtn("", "Comentar esta línea (Ctrl+Alt+M): deja una nota que ven todos los que editan", icons.comment(), () => void addNote(), "icon-only needs-edit"),
+    spellBtn,
+    role === "local" ? toolBtn("", "Historial de versiones de este archivo", icons.history(), () => showHistory(), "icon-only") : null,
+    toolBtn("", "Ir a un archivo (Ctrl+P) o buscar en todo el proyecto (Ctrl+Mayús+F)", icons.search(), () => palette("files"), "icon-only"),
   );
   const editorPane = h("div", { class: "pane-editor" }, toolbar, editorHost);
   // El asistente (solo el usuario local: usa su API key). Se crea más abajo, cuando existe el editor.
@@ -180,6 +199,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   };
   pdf.onPages = (n) => { pageCount = n; renderPages(); renderPill(); scheduleFollow(true, 300); };
   const zoom = pdfZoomControl(pdf);
+  const finder = pdfFindControl(pdf);
   // Pastilla flotante para moverse por las páginas.
   const pageIn = h("input", { class: "pdf-pill-in", inputmode: "numeric", "aria-label": "Página", value: "1" }) as HTMLInputElement;
   const pageTotal = h("span", { class: "pdf-pill-total" });
@@ -221,7 +241,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       presence, connDot, statusPill, previewBackBtn,
       access === "full"
         ? h("a", {
-            class: "btn", href: exportUrl(project), download: `${project}.zip`,
+            class: "btn", href: exportUrl(project), download: `${project}.zip`, onclick: (e: Event) => saveHere(e, "zip"),
             title: role === "local" ? "Descargar el proyecto completo en .zip" : "Descargar una copia del proyecto en .zip (se puede importar en Tinta u Overleaf)",
           }, icons.download(), role === "local" ? "Exportar" : "Clonar")
         : null,
@@ -237,17 +257,96 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
           h("span", { class: "spacer" }),
           zoom,
           h("span", { class: "bar-sep" }),
+          finder.button,
           followBtn,
           h("button", {
             class: "btn ghost", title: "Abrir el PDF en otra ventana (lectura o presentación; se actualiza al compilar)",
             onclick: () => { window.open(`/p/${encodeURIComponent(project)}/vista`, `tinta-vista-${project}`, "popup,width=1100,height=850"); },
           }, icons.external()),
-          h("a", { class: "btn ghost", href: `${pdfUrl}?download=true`, download: `${project}.pdf`, title: "Descargar PDF" }, icons.download()),
+          h("a", { class: "btn ghost", href: `${pdfUrl}?download=true`, download: `${project}.pdf`, title: "Descargar PDF", onclick: (e: Event) => saveHere(e, "pdf") }, icons.download()),
         ),
-        h("div", { class: "pdf-stage" }, pdf.el, pill), problems,
+        h("div", { class: "pdf-stage" }, pdf.el, finder.bar, pill), problems,
       ),
     ),
   ));
+
+  // ── Paneles redimensionables: se arrastran los bordes entre archivos, código y PDF.
+  //    Doble clic en un borde vuelve al tamaño por defecto. Se recuerda por navegador.
+  const panesEl = root.querySelector<HTMLElement>(".panes")!;
+  const recall = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const remember = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } };
+  const applySide = (px: number | null) => { if (px === null) panesEl.style.removeProperty("--side"); else panesEl.style.setProperty("--side", `${Math.round(px)}px`); };
+  const applySplit = (ratio: number | null) => {
+    if (ratio === null) { panesEl.style.removeProperty("--ed"); panesEl.style.removeProperty("--pv"); return; }
+    panesEl.style.setProperty("--ed", `${ratio.toFixed(4)}fr`);
+    panesEl.style.setProperty("--pv", `${(1 - ratio).toFixed(4)}fr`);
+  };
+  {
+    const side = Number(recall("tinta.sideWidth"));
+    if (side >= 150 && side <= 600) applySide(side);
+    const split = Number(recall("tinta.split"));
+    if (split >= 0.15 && split <= 0.85) applySplit(split);
+    if (recall("tinta.sideHidden") === "1") panesEl.classList.add("no-side");
+    const sideGrip = h("div", { class: "pane-grip grip-side", role: "separator", "aria-orientation": "vertical", title: "Arrastra para cambiar el ancho · doble clic: tamaño por defecto" });
+    const splitGrip = h("div", { class: "pane-grip grip-split", role: "separator", "aria-orientation": "vertical", title: "Arrastra para repartir el espacio entre el código y el PDF · doble clic: mitad y mitad" });
+    panesEl.append(sideGrip, splitGrip);
+    const place = () => {
+      sideGrip.style.left = `${editorPane.offsetLeft}px`;
+      splitGrip.style.left = `${editorPane.offsetLeft + editorPane.offsetWidth}px`;
+    };
+    new ResizeObserver(place).observe(editorPane);
+    new ResizeObserver(place).observe(panesEl);
+    const drag = (grip: HTMLElement, move: (x: number, box: DOMRect) => void, done: () => void) => {
+      grip.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        grip.setPointerCapture(e.pointerId);
+        grip.classList.add("dragging");
+        document.body.classList.add("resizing");
+        const onMove = (ev: PointerEvent) => { move(ev.clientX, panesEl.getBoundingClientRect()); place(); };
+        const onUp = () => {
+          grip.removeEventListener("pointermove", onMove);
+          grip.classList.remove("dragging");
+          document.body.classList.remove("resizing");
+          done();
+          view.requestMeasure();
+        };
+        grip.addEventListener("pointermove", onMove);
+        grip.addEventListener("pointerup", onUp, { once: true });
+        grip.addEventListener("pointercancel", onUp, { once: true });
+      });
+    };
+    let sideW = 0;
+    drag(sideGrip, (x, box) => { sideW = Math.min(Math.max(150, x - box.left), Math.min(600, box.width - 400)); applySide(sideW); },
+      () => { if (sideW) remember("tinta.sideWidth", String(Math.round(sideW))); });
+    let ratio = 0;
+    drag(splitGrip, (x, box) => {
+      const start = editorPane.getBoundingClientRect().left;
+      const rest = box.right - start;
+      ratio = Math.min(0.85, Math.max(0.15, (x - start) / Math.max(1, rest)));
+      applySplit(ratio);
+    }, () => { if (ratio) remember("tinta.split", ratio.toFixed(4)); });
+    sideGrip.addEventListener("dblclick", () => { applySide(null); remember("tinta.sideWidth", null); });
+    splitGrip.addEventListener("dblclick", () => { applySplit(null); remember("tinta.split", null); });
+  }
+  function toggleSide(): void {
+    const hidden = panesEl.classList.toggle("no-side");
+    remember("tinta.sideHidden", hidden ? "1" : null);
+    view.requestMeasure();
+  }
+
+  // En la app de escritorio las descargas no pasan por el WebView (en macOS fallaban):
+  // Tinta guarda el archivo directamente en la carpeta Descargas y lo muestra.
+  let desktop = false;
+  if (role === "local") void appInfo().then((i) => { desktop = i.desktop; }, () => {});
+  function saveHere(e: Event, what: "pdf" | "zip"): void {
+    if (!desktop) return; // navegador: descarga normal del enlace
+    e.preventDefault();
+    setStatus("Guardando en Descargas…", "busy");
+    saveToDownloads(project, what).then(
+      (r) => setStatus(`Guardado en Descargas: ${r.name}`, "ok"),
+      (err) => setStatus((err as Error).message, "err"));
+  }
 
   const setStatus = (text: string, kind: "" | "ok" | "err" | "busy" = "") => {
     statusPill.className = `status-pill ${kind === "busy" ? "" : kind}`;
@@ -305,25 +404,39 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       doc: s.text.toString(),
       extensions: [
         basicSetup,
+        lintGutter(),
         StreamLanguage.define(stex),
-        editorTheme(dark()),
+        themeBox.of(editorTheme(isDark())),
+        spellBox.of(spellAttrs()),
+        notesExtension(),
+        EditorView.domEventHandlers({
+          paste: (e) => takeImages(e, e.clipboardData?.files),
+          drop: (e) => takeImages(e, e.dataTransfer?.files),
+        }),
         EditorView.lineWrapping,
         EditorState.readOnly.of(!canEdit),
         EditorView.editable.of(canEdit),
         yCollab(s.text, s.provider.awareness, { undoManager }),
-        latexAssist(sym),
+        latexAssist(sym, () => projectFiles),
         EditorView.updateListener.of((u) => {
           if (u.selectionSet || u.docChanged) { markOutline(); scheduleFollow(); }
+          if (u.docChanged) scheduleNotes();
           if (u.selectionSet) assistantDock?.refreshSelection?.();
         }),
-        keymap.of([
+        // Con prioridad: van antes que los atajos de serie (Ctrl+Mayús+F no debe abrir la búsqueda del archivo).
+        Prec.high(keymap.of([
           { key: "Mod-s", preventDefault: true, run: () => { void compileNow(); return true; } },
           { key: "Alt-Enter", preventDefault: true, run: () => { void syncToPdf(); return true; } },
+          { key: "Mod-p", preventDefault: true, run: () => { palette("files"); return true; } },
+          { key: "Mod-Shift-f", preventDefault: true, run: () => { palette("search"); return true; } },
+          { key: "Mod-Alt-m", preventDefault: true, run: () => { void addNote(); return true; } },
           { key: "Mod-i", preventDefault: true, run: () => { assistantDock?.querySelector<HTMLTextAreaElement>(".ai-input")?.focus(); return true; } },
-        ]),
+        ])),
       ],
     }));
     editorHost.replaceChildren(view.dom);
+    paintLint();
+    renderNotes();
     renderPresence();
     view.focus();
     markOutline();
@@ -365,42 +478,67 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   let hideWarnings = false;
   try { hideWarnings = localStorage.getItem("tinta.hideWarnings") === "1"; } catch { /* sin almacenamiento */ }
   let lastResult: CompileResult | null = null;
+  /** Subraya en el código (y marca en el margen) los problemas de la última compilación que son del archivo abierto. */
+  const paintLint = () => {
+    if (!session || !TEXT_EXT.test(currentPath)) return;
+    const doc = view.state.doc;
+    const marks: LintDiagnostic[] = [];
+    for (const d of lastResult?.diagnostics ?? []) {
+      if (d.file !== currentPath || !d.line || d.line > doc.lines) continue;
+      if (hideWarnings && d.severity !== "error") continue;
+      const line = doc.line(d.line);
+      // Sin la sangría del principio; una línea vacía se marca con un punto.
+      const from = line.from + (line.text.length - line.text.trimStart().length);
+      marks.push({ from: Math.min(from, line.to), to: line.to, severity: d.severity === "error" ? "error" : "warning", message: d.message, source: "LaTeX" });
+    }
+    view.dispatch(setDiagnostics(view.state, marks));
+  };
+  let probTab: "list" | "log" = "list";
+  let probOpen = (() => { try { return localStorage.getItem("tinta.problemsOpen") !== "0"; } catch { return true; } })();
   const showProblems = (res: CompileResult) => {
     lastResult = res;
+    paintLint();
     const all = res.diagnostics;
     const errors = all.filter((d) => d.severity === "error").length;
     const warnings = all.length - errors;
     if (all.length === 0 && res.ok) { problems.replaceChildren(); return; }
-    const toggle = warnings > 0 ? h("button", {
-      class: "link-btn",
-      onclick: () => {
-        hideWarnings = !hideWarnings;
-        try { localStorage.setItem("tinta.hideWarnings", hideWarnings ? "1" : "0"); } catch { /* da igual */ }
-        if (lastResult) showProblems(lastResult);
-      },
-    }, hideWarnings ? "Mostrar advertencias" : "Ocultar advertencias") : null;
-    if (hideWarnings && errors === 0 && res.ok) {
-      problems.replaceChildren(h("div", { class: "problems-collapsed" }, `${warnings} advertencia(s) oculta(s)`, toggle));
-      return;
-    }
+    const redraw = () => { if (lastResult) showProblems(lastResult); };
     const diags = hideWarnings ? all.filter((d) => d.severity === "error") : all;
+    const tab = (id: "list" | "log", ...kids: (Node | string | null)[]) => h("button", {
+      class: `ptab${probTab === id && probOpen ? " on" : ""}`, role: "tab", "aria-selected": String(probTab === id && probOpen),
+      onclick: () => { probOpen = !(probOpen && probTab === id); probTab = id; remember("tinta.problemsOpen", probOpen ? null : "0"); redraw(); },
+    }, ...kids);
     const fixBtn = assistantDock && diags.length ? h("button", {
       class: "btn small fix-btn",
       title: "El asistente corrige los errores y advertencias en el código; luego se recompila solo",
       onclick: () => void autoRepair(diags, res.log),
     }, icons.sparkle(), errors ? "Autoreparar" : "Reparar advertencias") : null;
-    const parts: Node[] = [
-      h("div", { class: "problems-head" },
-        h("h3", {}, res.ok ? `${warnings} advertencia(s)` : `${errors} error(es) · ${warnings} advertencia(s)${hideWarnings && warnings ? " (ocultas)" : ""}`),
-        h("span", { class: "spacer" }), fixBtn, toggle),
-      h("ul", {}, ...diags.map((d) => h("li", { onclick: () => void jumpTo(d) },
-        h("span", { class: `sev-${d.severity}` }, d.severity === "error" ? "Error" : "Aviso"),
-        d.file ? h("span", { class: "loc" }, `${d.file}${d.line ? `:${d.line}` : ""}`) : null,
-        h("span", {}, d.message),
-      ))),
-    ];
-    if (res.log) parts.push(h("details", {}, h("summary", {}, "Salida completa de Tectonic"), h("pre", {}, res.log)));
-    problems.replaceChildren(...parts);
+    const toggle = warnings > 0 ? h("button", {
+      class: "link-btn",
+      onclick: () => {
+        hideWarnings = !hideWarnings;
+        try { localStorage.setItem("tinta.hideWarnings", hideWarnings ? "1" : "0"); } catch { /* da igual */ }
+        redraw();
+      },
+    }, hideWarnings ? "Mostrar advertencias" : "Ocultar advertencias") : null;
+    const head = h("div", { class: "problems-head", role: "tablist" },
+      tab("list", "Problemas",
+        errors ? h("span", { class: "pcount err", title: `${errors} error(es)` }, String(errors)) : null,
+        warnings ? h("span", { class: "pcount warn", title: `${warnings} advertencia(s)${hideWarnings ? " (ocultas)" : ""}` }, String(warnings)) : null),
+      res.log ? tab("log", "Registro") : null,
+      h("span", { class: "spacer" }), fixBtn, toggle,
+      h("button", {
+        class: "icon-btn pfold", title: probOpen ? "Plegar el panel" : "Desplegar el panel", "aria-label": probOpen ? "Plegar el panel" : "Desplegar el panel",
+        onclick: () => { probOpen = !probOpen; remember("tinta.problemsOpen", probOpen ? null : "0"); redraw(); },
+      }, probOpen ? icons.down() : icons.up()));
+    const body = !probOpen ? null
+      : probTab === "log" && res.log ? h("pre", { class: "problems-log" }, res.log)
+      : diags.length ? h("ul", {}, ...diags.map((d) => h("li", { onclick: () => void jumpTo(d) },
+          h("span", { class: `sev-${d.severity}` }, d.severity === "error" ? "Error" : "Aviso"),
+          d.file ? h("span", { class: "loc" }, `${d.file}${d.line ? `:${d.line}` : ""}`) : null,
+          h("span", {}, d.message))))
+      : h("p", { class: "problems-none muted" }, `${warnings} advertencia(s) oculta(s).`);
+    problems.replaceChildren(head, body ?? "");
   };
 
   /** «Autoreparar»: abre el archivo con el primer problema y le pide al asistente que lo corrija. */
@@ -467,6 +605,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   };
 
   compileBtn.addEventListener("click", () => void compileNow());
+  onThemeChange(() => { if (session) view.dispatch({ effects: themeBox.reconfigure(editorTheme(isDark())) }); });
 
   // ── PDF en ventana aparte: mientras esté abierta, la vista previa de aquí se
   //    oculta y el código ocupa ese espacio. El visor avisa por BroadcastChannel
@@ -648,10 +787,162 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       if (IMG_EXT.test(path)) items.push({ label: "Copiar \\includegraphics", icon: icons.image(), run: () => copy(`\\includegraphics[width=\\linewidth]{${path}}`, "Código") });
       else if (path.endsWith(".tex")) items.push({ label: "Copiar \\input", icon: icons.file(), run: () => copy(`\\input{${path.replace(/\.tex$/, "")}}`, "Código") });
     }
-    items.push({ label: "Copiar ruta", icon: icons.copy(), run: () => copy(path, "Ruta") }, "sep",
+    items.push({ label: "Copiar ruta", icon: icons.copy(), run: () => copy(path, "Ruta") },
+      { label: isDir ? "Renombrar o mover carpeta…" : "Renombrar o mover…", icon: icons.pencil(), run: () => void renameEntry(path, isDir) }, "sep",
       { label: isDir ? "Eliminar carpeta" : "Eliminar", icon: icons.trash(), danger: true, run: () => void removeEntry(path, isDir) });
     contextMenu(e.clientX, e.clientY, items);
   });
+
+  /** Renombra o mueve un archivo o carpeta (si está abierto aquí, se cierra, se mueve y se vuelve a abrir). */
+  const renameEntry = async (path: string, isDir: boolean) => {
+    const asked = await askText(isDir ? "Renombrar o mover la carpeta" : "Renombrar o mover el archivo", {
+      label: "Ruta nueva dentro del proyecto. Cambia el nombre, o la carpeta para moverlo (p. ej. capitulos/intro.tex).", value: path, ok: "Renombrar",
+    });
+    if (!asked) return;
+    const to = asked.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!to || to === path) return;
+    const inside = (p: string | null) => !!p && (p === path || p.startsWith(path + "/"));
+    const wasOpen = inside(currentPath) ? currentPath : "";
+    if (wasOpen) {
+      session?.destroy();
+      session = null;
+      currentPath = "";
+      editorHost.replaceChildren(h("div", { class: "loading" }, "Renombrando…"));
+    }
+    let dest = "";
+    for (let i = 0; ; i++) {
+      try {
+        dest = await moveEntry(project, path, to);
+        break;
+      } catch (e) {
+        const msg = (e as Error).message;
+        // La conexión del editor tarda un instante en cerrarse: reintentar un poco.
+        if (i < 10 && /abierto en el editor/.test(msg) && !session) { await new Promise((r) => setTimeout(r, 250)); continue; }
+        setStatus(msg, "err");
+        await refreshFiles();
+        if (wasOpen) await openFile(wasOpen);
+        return;
+      }
+    }
+    if (inside(targetDir)) targetDir = dest + targetDir.slice(path.length);
+    await refreshFiles();
+    if (wasOpen) await openFile(dest + wasOpen.slice(path.length));
+    const used = /\.tex$/i.test(path) ? " · revisa los \\input que lo usen" : IMG_EXT.test(path) ? " · revisa los \\includegraphics que lo usen" : "";
+    setStatus(`«${path}» ahora es «${dest}»${used}`, "ok");
+  };
+
+  // ── Ir a un archivo / buscar en el proyecto ──
+  const palette = (mode: PaletteMode) => openPalette({
+    project,
+    files: () => [...knownFiles],
+    selection: () => (session ? view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to) : ""),
+    open: (file, line, col, len) => void (async () => {
+      if (line && TEXT_EXT.test(file)) {
+        await jumpTo({ file, line });
+        if (session && currentPath === file && col !== undefined) {
+          const l = view.state.doc.line(Math.min(line, view.state.doc.lines));
+          const from = Math.min(l.from + col, l.to);
+          view.dispatch({ selection: { anchor: from, head: Math.min(from + (len ?? 0), l.to) }, scrollIntoView: true });
+        }
+        return;
+      }
+      // Igual que un clic en el árbol (los diagramas y los datos abren su herramienta).
+      const btn = [...fileList.querySelectorAll<HTMLElement>("button[data-path]")].find((b) => b.dataset.path === file);
+      if (btn) btn.click(); else await openFile(file);
+    })(),
+  }, mode);
+  window.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || !root.isConnected) return;
+    if ((document.activeElement as HTMLElement | null)?.closest(".cm-editor, dialog")) return; // el editor tiene sus atajos
+    const k = e.key.toLowerCase();
+    if (k === "p" && !e.shiftKey) { e.preventDefault(); palette("files"); }
+    else if (k === "f" && e.shiftKey) { e.preventDefault(); palette("search"); }
+  });
+
+  // ── Historial de versiones ──
+  const showHistory = () => {
+    if (!session || !TEXT_EXT.test(currentPath)) { setStatus("Abre un archivo de texto para ver su historial", "err"); return; }
+    void openHistory({
+      project, path: currentPath,
+      restore: (text) => {
+        if (!canEdit) return;
+        // Solo se cambia el tramo que difiere (los cursores de los demás no saltan). Ctrl+Z lo deshace.
+        const now = view.state.doc.toString();
+        let a = 0;
+        while (a < now.length && a < text.length && now[a] === text[a]) a++;
+        let b = 0;
+        while (b < now.length - a && b < text.length - a && now[now.length - 1 - b] === text[text.length - 1 - b]) b++;
+        view.dispatch({ changes: { from: a, to: now.length - b, insert: text.slice(a, text.length - b) }, userEvent: "input" });
+        setStatus("Versión restaurada · Ctrl+Z para deshacer", "ok");
+      },
+    });
+  };
+
+  // ── Comentarios (líneas «% NOTA [autor]: texto» del propio documento) ──
+  let notesT: number | undefined;
+  const scheduleNotes = () => { window.clearTimeout(notesT); notesT = window.setTimeout(renderNotes, 250); };
+  function renderNotes(): void {
+    const notes = session && TEXT_EXT.test(currentPath) ? findNotes(view.state.doc) : [];
+    notesHead.hidden = notes.length === 0;
+    notesList.replaceChildren(...notes.map((n) => h("li", {},
+      h("button", {
+        class: "note", title: `Línea ${n.line} · clic para ir`,
+        onclick: () => { view.dispatch({ selection: { anchor: n.from }, scrollIntoView: true }); view.focus(); },
+      }, h("span", { class: "note-who" }, n.author || "Nota"), h("span", { class: "note-text" }, n.text || "(vacío)")),
+      canEdit ? h("button", {
+        class: "row-del note-done", title: "Resolver: quita el comentario", "aria-label": "Resolver comentario",
+        onclick: () => {
+          // Se vuelve a buscar: el documento pudo cambiar desde que se pintó la lista.
+          const cur = findNotes(view.state.doc).find((x) => x.line === n.line && x.text === n.text) ?? findNotes(view.state.doc).find((x) => x.text === n.text && x.author === n.author);
+          if (!cur) return;
+          view.dispatch({ changes: { from: cur.from, to: Math.min(cur.to + 1, view.state.doc.length) }, userEvent: "delete" });
+        },
+      }, icons.check()) : null)));
+  }
+  async function addNote(): Promise<void> {
+    if (!canEdit || !session || !TEXT_EXT.test(currentPath)) return;
+    const at = view.state.doc.lineAt(view.state.selection.main.head);
+    const text = await askText("Comentar esta línea", { label: `Línea ${at.number}. Lo verán todos los que editan el documento; no sale en el PDF.`, ok: "Comentar" });
+    if (!text || !session) return;
+    const line = view.state.doc.line(Math.min(at.number, view.state.doc.lines));
+    const indent = /^\s*/.exec(line.text)![0];
+    view.dispatch({ changes: { from: line.from, insert: `${indent}${noteLine(me.name, text)}\n` }, userEvent: "input" });
+    view.focus();
+  }
+
+  // ── Pegar o soltar imágenes en el código: se suben a figuras/ y se insertan ──
+  function takeImages(e: Event, list: FileList | null | undefined): boolean {
+    const files = [...(list ?? [])].filter((f) => /^image\/(png|jpeg)$/.test(f.type) || /\.(png|jpe?g|pdf|eps)$/i.test(f.name));
+    if (!files.length || !canEdit || !session) return false;
+    e.preventDefault();
+    void (async () => {
+      const lines: string[] = [];
+      for (const file of files) {
+        const ext = /\.(png|jpe?g|pdf|eps)$/i.exec(file.name)?.[1].toLowerCase() ?? (file.type === "image/jpeg" ? "jpg" : "png");
+        // Las capturas pegadas se llaman todas «image.png»: se les da un nombre con la fecha.
+        const generic = !file.name || /^image\.(png|jpe?g)$/i.test(file.name);
+        const d = new Date();
+        const two = (n: number) => String(n).padStart(2, "0");
+        const stem = generic ? `imagen-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}` : safeName(file.name.replace(/\.[^.]+$/, ""));
+        let name = `figuras/${stem}.${ext}`;
+        for (let n = 2; knownFiles.has(name); n++) name = `figuras/${stem}-${n}.${ext}`;
+        setStatus(`Subiendo ${name}…`, "busy");
+        try {
+          await putFile(project, name, file);
+          knownFiles.add(name);
+          lines.push(`\\includegraphics[width=0.8\\linewidth]{${name}}`);
+        } catch (err) {
+          setStatus(`${name}: ${(err as Error).message}`, "err");
+          return;
+        }
+      }
+      await refreshFiles();
+      toolCtx.insert(lines.join("\n"));
+      const added = await toolCtx.ensurePreamble([{ test: /\\usepackage(\[[^\]]*\])?\{[^}]*\bgraphicx\b/, line: "\\usepackage{graphicx}" }]);
+      setStatus(`Imagen insertada${added.length ? " · añadí \\usepackage{graphicx}" : ""}`, "ok");
+    })();
+    return true;
+  }
 
   /** Mueve a la papelera del sistema un archivo o carpeta (con confirmación). */
   const removeEntry = async (path: string, isDir: boolean) => {
@@ -867,8 +1158,9 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     const { files, main, dirs } = await listFiles(project);
     renderFiles(files, main, dirs);
     const first = main ?? files.find((f) => TEXT_EXT.test(f.path))?.path;
-    const existing = await fetchPdf(project);
-    if (existing) await pdf.show(existing);
+    // El PDF de la última vez se carga a la vez que el código (no lo retrasa).
+    const v0 = pdfVersion;
+    void fetchPdf(project).then((existing) => { if (existing && pdfVersion === v0) return pdf.show(existing); }).catch(() => {});
     if (!first) { setStatus("No hay archivos .tex", "err"); return; }
     refreshOutline();
     await openFile(first);

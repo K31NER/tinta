@@ -1,56 +1,46 @@
 // Miniaturas de la portada: la primera página del último PDF compilado de cada proyecto.
-// Se guardan en este navegador (por proyecto y fecha de modificación) para no
-// volver a dibujarlas cada vez que se abre la portada.
-import * as pdfjs from "pdfjs-dist";
-
-pdfjs.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.js";
-
-const KEY = (name: string) => `tinta.thumb:${name}`;
+// Se guardan en el propio proyecto (.tinta/thumb.jpg): el servidor la sirve si es al
+// menos tan reciente como el PDF; si no, aquí se dibuja a partir del PDF y se sube.
 const WIDTH = 240;
 let queue: Promise<unknown> = Promise.resolve();
 
-function cached(name: string, modified: number): string | null | undefined {
-  try {
-    const raw = localStorage.getItem(KEY(name));
-    if (!raw) return undefined;
-    const v = JSON.parse(raw) as { m: number; url: string | null };
-    return v.m === modified ? v.url : undefined;
-  } catch { return undefined; }
-}
+// Limpieza: antes se guardaban en localStorage (ocupaban casi todo su espacio).
+try {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (k?.startsWith("tinta.thumb:")) localStorage.removeItem(k);
+  }
+} catch { /* sin almacenamiento */ }
 
-function store(name: string, modified: number, url: string | null): void {
-  try { localStorage.setItem(KEY(name), JSON.stringify({ m: modified, url })); } catch { /* lleno o bloqueado: da igual */ }
-}
-
-/** Imagen (data URL) de la primera página, o `null` si el proyecto aún no tiene PDF. */
-export function pdfThumb(name: string, modified: number): Promise<string | null> {
-  const hit = cached(name, modified);
-  if (hit !== undefined) return Promise.resolve(hit);
-  // De una en una: con muchos proyectos no se lanzan decenas de PDF a la vez.
+/** URL de la imagen de la primera página, o `null` si el proyecto aún no tiene PDF. */
+export function pdfThumb(name: string): Promise<string | null> {
+  const base = `/api/projects/${encodeURIComponent(name)}`;
+  // De una en una: con muchos proyectos no se lanzan decenas de peticiones a la vez.
   const job = queue.then(async () => {
-    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/pdf`);
-    if (!r.ok) { store(name, modified, null); return null; }
+    const saved = await fetch(`${base}/thumb`);
+    if (saved.ok) return URL.createObjectURL(await saved.blob());
+    const r = await fetch(`${base}/pdf`);
+    if (!r.ok) return null;
+    // PDF.js solo se carga si hay que dibujar alguna.
+    const pdfjs = await import("pdfjs-dist");
+    pdfjs.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.js";
     const task = pdfjs.getDocument({ data: new Uint8Array(await r.arrayBuffer()) });
     try {
       const page = await (await task.promise).getPage(1);
-      const base = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: (WIDTH * 2) / base.width });
+      const size = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: (WIDTH * 2) / size.width });
       const canvas = document.createElement("canvas");
       canvas.width = Math.floor(vp.width);
       canvas.height = Math.floor(vp.height);
       await page.render({ canvas, viewport: vp }).promise;
-      const url = canvas.toDataURL("image/jpeg", 0.82);
-      store(name, modified, url);
-      return url;
+      const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.82));
+      if (!blob) return null;
+      void fetch(`${base}/thumb`, { method: "PUT", body: blob }).catch(() => { /* la próxima vez se vuelve a dibujar */ });
+      return URL.createObjectURL(blob);
     } finally {
       await task.destroy();
     }
   });
   queue = job.catch(() => null);
   return job.catch(() => null);
-}
-
-/** Olvida la miniatura de un proyecto (al renombrarlo o borrarlo). */
-export function forgetThumb(name: string): void {
-  try { localStorage.removeItem(KEY(name)); } catch { /* nada */ }
 }

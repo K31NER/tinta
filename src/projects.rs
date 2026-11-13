@@ -69,6 +69,45 @@ pub fn list(root: &Path) -> Result<Vec<ProjectInfo>> {
 }
 
 pub fn create(root: &Path, name: &str) -> Result<PathBuf> {
+    create_with(root, name, TEMPLATE)
+}
+
+/// Mueve o renombra un archivo o carpeta dentro del proyecto. No pisa nada: si el
+/// destino existe, falla. Crea las carpetas intermedias del destino. Devuelve la
+/// ruta nueva.
+pub fn move_entry(project: &Path, from: &str, to: &str) -> Result<String> {
+    let from = from.trim_end_matches('/');
+    let to = to.trim().replace('\\', "/");
+    let to = to.trim_matches('/');
+    // Origen: la entrada en sí (si es un enlace simbólico, el enlace), en una carpeta del proyecto.
+    let relp = paths::validate_rel_path(from)?;
+    let parent = paths::canonical(project.join(&relp).parent().ok_or(paths::PathError::Outside)?)?;
+    if !parent.starts_with(project) {
+        return Err(paths::PathError::Outside.into());
+    }
+    let src = parent.join(relp.file_name().ok_or(paths::PathError::Outside)?);
+    if src.symlink_metadata().is_err() {
+        return Err(paths::PathError::NotFound.into());
+    }
+    if to == from {
+        return Ok(to.to_string());
+    }
+    if to.starts_with(&format!("{from}/")) {
+        bail!("no se puede mover una carpeta dentro de sí misma");
+    }
+    let dst = paths::resolve_for_write(project, to)?;
+    // Cambiar solo mayúsculas/minúsculas es el mismo archivo en Windows y macOS.
+    let case_only = from.to_lowercase() == to.to_lowercase();
+    if !case_only && dst.symlink_metadata().is_ok() {
+        bail!("ya existe «{to}»");
+    }
+    std::fs::rename(&src, &dst)
+        .map_err(|e| anyhow::anyhow!("no se pudo mover ({e}). ¿Está abierto en otro programa?"))?;
+    Ok(to.to_string())
+}
+
+/// Crea un proyecto con `main.tex` = `template`.
+pub fn create_with(root: &Path, name: &str, template: &str) -> Result<PathBuf> {
     let name = name.trim();
     paths::validate_project_name(name)?;
     let dir = root.join(name);
@@ -76,7 +115,7 @@ pub fn create(root: &Path, name: &str) -> Result<PathBuf> {
         bail!("ya existe un proyecto llamado «{name}»");
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("no se pudo crear {}", dir.display()))?;
-    std::fs::write(dir.join("main.tex"), TEMPLATE)?;
+    std::fs::write(dir.join("main.tex"), template)?;
     Ok(dir)
 }
 

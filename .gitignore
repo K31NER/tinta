@@ -2,3 +2,5 @@
 /web/node_modules
 /web/dist
 desktop/gen/
+# Planes y notas de trabajo (locales)
+/docs/

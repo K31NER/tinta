@@ -61,6 +61,10 @@ pub fn local_routes() -> Router<Shared> {
         .route("/api/invites/{id}", axum::routing::delete(revoke_invite).patch(set_invite_role))
         .route("/api/app", get(app_info))
         .route("/api/app/uninstall", post(app_uninstall))
+        .route("/api/projects/{name}/save", post(save_to_downloads))
+        .route("/api/projects/{name}/thumb", get(get_thumb).put(put_thumb))
+        .route("/api/projects/{name}/history", get(history_list))
+        .route("/api/projects/{name}/history/version", get(history_version))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/ai/models", get(ai_models))
         .route("/api/ai/chat", post(ai_chat))
@@ -80,6 +84,8 @@ pub fn project_routes() -> Router<Shared> {
         .route("/api/projects/{name}/files", get(list_files))
         .route("/api/projects/{name}/file", get(read_file).put(write_file).delete(delete_file))
         .route("/api/projects/{name}/folder", post(create_folder))
+        .route("/api/projects/{name}/move", post(move_entry))
+        .route("/api/projects/{name}/search", get(search_project))
         .route("/api/projects/{name}/compile", post(compile_project))
         .route("/api/projects/{name}/pdf", get(get_pdf))
         .route("/api/projects/{name}/export", get(export_project))
@@ -243,10 +249,17 @@ async fn list_projects(State(st): State<Shared>) -> ApiResult<Json<serde_json::V
 #[derive(Deserialize)]
 struct NewProject {
     name: String,
+    /// Plantilla de `main.tex` (ver `templates`); por defecto, artículo.
+    #[serde(default)]
+    template: Option<String>,
 }
 
 async fn create_project(State(st): State<Shared>, Json(body): Json<NewProject>) -> ApiResult<Json<serde_json::Value>> {
-    projects::create(&st.root, &body.name)?;
+    let template = match body.template.as_deref() {
+        None | Some("") => projects::TEMPLATE,
+        Some(id) => crate::templates::get(id).ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "plantilla desconocida".into()))?,
+    };
+    projects::create_with(&st.root, &body.name, template)?;
     Ok(Json(json!({ "name": body.name.trim() })))
 }
 
@@ -297,6 +310,145 @@ async fn delete_file(
 #[derive(Deserialize)]
 struct FileQuery {
     path: String,
+}
+
+#[derive(Deserialize)]
+struct MoveBody {
+    from: String,
+    to: String,
+}
+
+/// Renombra o mueve un archivo o carpeta. Como al borrar, no se permite si
+/// alguien lo está editando (su sala lo volvería a crear con el nombre viejo).
+async fn move_entry(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Json(body): Json<MoveBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let from = body.from.trim_end_matches('/').to_string();
+    if st.collab.in_use(&dir, &from) {
+        return Err(ApiError(StatusCode::CONFLICT, "está abierto en el editor (tuyo o de un invitado); abre otro archivo y vuelve a intentarlo".into()));
+    }
+    let d = dir.clone();
+    let rel = tokio::task::spawn_blocking(move || projects::move_entry(&d, &from, &body.to))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| match e.downcast_ref::<PathError>() {
+            Some(PathError::NotFound) => ApiError(StatusCode::NOT_FOUND, "no existe".into()),
+            Some(_) => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+            None => ApiError(StatusCode::CONFLICT, e.to_string()),
+        })?;
+    st.collab.hub(&dir).send(json!({ "type": "files_changed" }));
+    Ok(Json(json!({ "path": rel })))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+}
+
+/// Busca un texto en todos los archivos de texto del proyecto.
+async fn search_project(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Query(q): Query<SearchQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let collab = st.collab.clone();
+    let hits = tokio::task::spawn_blocking(move || crate::search::search(&dir, &collab, q.q.trim()))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let more = hits.len() >= crate::search::MAX_HITS;
+    Ok(Json(json!({ "hits": hits, "more": more })))
+}
+
+// ── Historial de versiones (solo local) ──
+
+/// Texto actual de un archivo: el de su sala si está abierto; si no, el del disco.
+fn current_text(st: &Shared, dir: &std::path::Path, rel: &str) -> ApiResult<String> {
+    if let Some(room) = st.collab.room_if_open(dir, rel) {
+        return Ok(room.content());
+    }
+    let full = paths::resolve_existing(dir, rel)?;
+    Ok(String::from_utf8_lossy(&std::fs::read(full)?).into_owned())
+}
+
+async fn history_list(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    paths::validate_rel_path(&q.path)?;
+    // Lo que hay ahora mismo también queda guardado, para poder volver a ello tras restaurar.
+    if let Ok(now) = current_text(&st, &dir, &q.path) {
+        crate::history::snapshot(&dir, &q.path, &now, true);
+    }
+    Ok(Json(json!({ "versions": crate::history::list(&dir, &q.path) })))
+}
+
+#[derive(Deserialize)]
+struct VersionQuery {
+    path: String,
+    id: u64,
+}
+
+/// Una versión guardada y sus diferencias con el texto actual.
+async fn history_version(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Query(q): Query<VersionQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    paths::validate_rel_path(&q.path)?;
+    let old = crate::history::read(&dir, &q.path, q.id).ok_or(PathError::NotFound)?;
+    let now = current_text(&st, &dir, &q.path).unwrap_or_default();
+    let diff = crate::history::diff(&old, &now);
+    Ok(Json(json!({ "text": old, "diff": diff })))
+}
+
+// ── Miniatura de la portada (solo local) ──
+
+fn thumb_path(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join(projects::INTERNAL_DIR).join("thumb.jpg")
+}
+
+/// La miniatura guardada, si es al menos tan reciente como el PDF. Si no (o si
+/// no hay), 404: la portada la dibuja a partir del PDF y la sube.
+async fn get_thumb(State(st): State<Shared>, Path(name): Path<String>, headers: axum::http::HeaderMap) -> ApiResult<Response> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let missing = || ApiError(StatusCode::NOT_FOUND, "sin miniatura".into());
+    let thumb = thumb_path(&dir);
+    let meta = std::fs::metadata(&thumb).map_err(|_| missing())?;
+    let made = meta.modified().map_err(|_| missing())?;
+    let pdf = projects::main_file(&dir).map(|m| compile::build_dir(&dir).join(format!("{}.pdf", m.trim_end_matches(".tex"))));
+    if let Some(pdf_time) = pdf.and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()) {
+        if pdf_time > made {
+            return Err(missing());
+        }
+    }
+    let stamp = made.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let etag = format!("\"{stamp:x}-{:x}\"", meta.len());
+    let cache = [(header::CACHE_CONTROL, "no-cache".to_string()), (header::ETAG, etag.clone())];
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return Ok((StatusCode::NOT_MODIFIED, cache).into_response());
+    }
+    let data = tokio::fs::read(&thumb).await.map_err(|_| missing())?;
+    Ok((cache, [(header::CONTENT_TYPE, "image/jpeg")], data).into_response())
+}
+
+async fn put_thumb(State(st): State<Shared>, Path(name): Path<String>, body: Bytes) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    if body.len() > 400 * 1024 || !body.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "la miniatura debe ser un JPEG de menos de 400 kB".into()));
+    }
+    let path = thumb_path(&dir);
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(&path, &body).await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn read_file(
@@ -449,17 +601,7 @@ async fn get_pdf(State(st): State<Shared>, Path(name): Path<String>, Query(q): Q
 
 /// Descarga el proyecto en .zip (local, o invitado con rol «completo»: «Clonar»).
 async fn export_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Response> {
-    let dir = paths::project_dir(&st.root, &name)?;
-    // Guardar antes lo que se esté editando, para que el .zip esté al día.
-    for room in st.collab.rooms() {
-        if room.path.starts_with(&dir) {
-            let _ = room.save();
-        }
-    }
-    let n = name.clone();
-    let data = tokio::task::spawn_blocking(move || projects::export_zip(&dir, &n))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let data = zip_bytes(&st, &name).await?;
     let utf8: String = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC).to_string();
     Ok((
         [
@@ -470,6 +612,69 @@ async fn export_project(State(st): State<Shared>, Path(name): Path<String>) -> A
         data,
     )
         .into_response())
+}
+
+async fn zip_bytes(st: &Shared, name: &str) -> ApiResult<Vec<u8>> {
+    let dir = paths::project_dir(&st.root, name)?;
+    // Guardar antes lo que se esté editando, para que el .zip esté al día.
+    for room in st.collab.rooms() {
+        if room.path.starts_with(&dir) {
+            let _ = room.save();
+        }
+    }
+    let n = name.to_string();
+    Ok(tokio::task::spawn_blocking(move || projects::export_zip(&dir, &n))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??)
+}
+
+#[derive(Deserialize)]
+struct SaveQuery {
+    what: String,
+}
+
+/// Guarda el PDF o el .zip del proyecto en la carpeta Descargas (sin pisar nada)
+/// y lo muestra: abre el PDF, o señala el .zip en el Explorador o el Finder.
+///
+/// Lo usa la app de escritorio en vez de la descarga del WebView, que en macOS
+/// (WKWebView) fallaba. Solo para el usuario local.
+async fn save_to_downloads(State(st): State<Shared>, Path(name): Path<String>, Query(q): Query<SaveQuery>) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    let (data, ext) = match q.what.as_str() {
+        "pdf" => {
+            let main = projects::main_file(&dir).ok_or(PathError::NotFound)?;
+            let pdf = compile::build_dir(&dir).join(format!("{}.pdf", main.trim_end_matches(".tex")));
+            let data = tokio::fs::read(&pdf).await.map_err(|_| ApiError(StatusCode::NOT_FOUND, "Aún no hay PDF: compila primero".into()))?;
+            (data, "pdf")
+        }
+        "zip" => (zip_bytes(&st, &name).await?, "zip"),
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "tipo de descarga desconocido".into())),
+    };
+    let stem = std::path::Path::new(&name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "documento".into());
+    let path = tokio::task::spawn_blocking(move || -> anyhow::Result<std::path::PathBuf> {
+        use anyhow::Context;
+        let downloads = directories::UserDirs::new()
+            .and_then(|d| d.download_dir().map(|p| p.to_path_buf()).or_else(|| Some(d.home_dir().join("Downloads"))))
+            .context("No se encontró la carpeta Descargas")?;
+        std::fs::create_dir_all(&downloads).with_context(|| format!("No se pudo crear {}", downloads.display()))?;
+        let path = crate::app::free_name(&downloads, &stem, ext);
+        std::fs::write(&path, &data).with_context(|| {
+            format!("No se pudo guardar en {} (en macOS, revisa en Ajustes del Sistema → Privacidad y seguridad → Archivos y carpetas que Tinta tenga acceso a Descargas)", path.display())
+        })?;
+        if ext == "pdf" {
+            let _ = open::that_detached(&path);
+        } else {
+            crate::app::reveal(&path);
+        }
+        Ok(path)
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+    Ok(Json(json!({
+        "name": path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+        "path": path.display().to_string(),
+    })))
 }
 
 fn sanitize(s: &str) -> String {
