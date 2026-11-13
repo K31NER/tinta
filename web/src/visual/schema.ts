@@ -3,7 +3,7 @@
 // JSON que produce, así que `schema.nodeFromJSON` lo convierte directamente.
 import { Schema, type DOMOutputSpec, type MarkSpec, type Node as PMNode } from "prosemirror-model";
 import { tableNodes } from "prosemirror-tables";
-import { COLORS, MARK_ORDER } from "./model.ts";
+import { COLORS, MARK_ORDER, safeHref } from "./model.ts";
 
 const alignStyle = (a: string) => (a === "center" ? "center" : a === "left" ? "left" : a === "right" ? "right" : "justify");
 
@@ -95,8 +95,12 @@ function markSpec(m: (typeof MARK_ORDER)[number]): MarkSpec {
   switch (m) {
     case "link": return {
       attrs: { href: {} }, inclusive: false,
-      parseDOM: [{ tag: "a[href]", getAttrs: (d: HTMLElement | string) => ({ href: (d as HTMLElement).getAttribute("href") }) }],
-      toDOM: (mk): DOMOutputSpec => ["a", { href: mk.attrs.href, title: mk.attrs.href, rel: "noopener" }, 0],
+      parseDOM: [{ tag: "a[href]", getAttrs: (d: HTMLElement | string) => {
+        // Un enlace pegado que no se podría escribir en LaTeX se queda en texto normal.
+        const href = (d as HTMLElement).getAttribute("href") ?? "";
+        return safeHref(href) ? { href } : false;
+      } }],
+      toDOM: (mk): DOMOutputSpec => ["a", { href: mk.attrs.href, title: mk.attrs.href, target: "_blank", rel: "noopener noreferrer" }, 0],
     };
     case "color": return {
       attrs: { name: {} },

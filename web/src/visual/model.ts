@@ -65,3 +65,10 @@ export function sameMarks(a: JMark[] = [], b: JMark[] = []): boolean {
 
 export const text = (t: string, marks?: JMark[]): JNode => (marks && marks.length ? { type: "text", text: t, marks } : { type: "text", text: t });
 export const para = (content: JNode[] = [], align = "justify"): JNode => ({ type: "paragraph", attrs: { align }, content });
+
+/** ¿Dirección de enlace aceptable? Solo web o correo, sin espacios ni llaves, y nada que la
+ *  validación de seguridad del compilador tome por una ruta (`=/home`, `/../`). */
+export function safeHref(u: string): boolean {
+  if (!/^(https?:\/\/|mailto:)[^\s{}\\]+$/.test(u)) return false;
+  return !/[{[\s,="(](\/[\w.~-]|~\/|[A-Za-z]:[/\\])|[/\\]\.\.([/\\\s}\],]|$)|\^\^/.test("{" + u);
+}

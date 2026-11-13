@@ -22,7 +22,8 @@ class Writer {
 
   private settle(next: string) {
     if (this.needNewline) { this.buf += "\n"; this.needNewline = false; }
-    if (this.guard && (this.guard === "word" ? /^[a-zA-Z@[*]/ : /^[[*]/).test(next)) this.buf += "{}";
+    // Tras \LaTeX, TeX se come también el espacio: `\LaTeX{} es` (si no, «LaTeXes»).
+    if (this.guard && (this.guard === "word" ? /^[a-zA-Z@[*\s]/ : /^[[*]/).test(next)) this.buf += "{}";
     this.guard = "";
   }
 
@@ -48,7 +49,8 @@ class Writer {
 
   hardBreak(ws: string) {
     this.raw("\\\\" + ws);
-    if (!ws) this.guard = "break";
+    // `\\` busca un `[` o `*` saltándose los espacios y el salto de línea.
+    this.guard = "break";
   }
 
   /** Texto normal: se escapa carácter a carácter. */
@@ -84,7 +86,7 @@ class Writer {
 function openMark(m: JMark): string {
   const a = m.attrs ?? {};
   switch (m.type) {
-    case "link": return `\\href{${String(a.href ?? "")}}{`;
+    case "link": return `\\href{${String(a.href ?? "").replace(/[%#]/g, "\\$&")}}{`;
     case "color": return `\\textcolor{${String(a.name ?? "black")}}{`;
     case "bold": return "\\textbf{";
     case "italic": return `\\${a.cmd === "emph" ? "emph" : "textit"}{`;
@@ -146,7 +148,8 @@ function genList(node: JNode, depth: number): string {
     const [first, ...rest] = item.content ?? [];
     let s = `${ind2}\\item`;
     const t = first?.type === "paragraph" ? inline(first) : "";
-    if (t) s += " " + t;
+    // «[1] Pérez» no es la etiqueta del elemento: `\item {}[1] Pérez`.
+    if (t) s += " " + (/^[[*]/.test(t) ? "{}" : "") + t;
     for (const k of first?.type === "paragraph" ? rest : item.content ?? []) {
       if (k.type === "paragraph") s += `\n\n${ind2}  ${inline(k)}`;
       else s += "\n" + genList(k, depth + 2);
@@ -187,7 +190,11 @@ function genTable(node: JNode): string {
   const ncols = Math.max(1, ...rows.map((r) => r.content?.length ?? 0));
   let cols = String(node.attrs?.cols ?? "").replace(/[^lcr]/g, "");
   cols = (cols + "l".repeat(ncols)).slice(0, ncols);
-  const row = (r: JNode) => `    ${(r.content ?? []).map((c) => genInline(c.content ?? [])).join(" & ")} \\\\`;
+  // Una fila va tras `\toprule`, `\midrule` o `\\`, que leerían un «[» o «*» inicial como opción.
+  const row = (r: JNode) => {
+    const cells = (r.content ?? []).map((c) => genInline(c.content ?? [])).join(" & ");
+    return `    ${/^[[*]/.test(cells) ? "{}" : ""}${cells} \\\\`;
+  };
   const body = [
     `  \\begin{tabular}{${cols}}`,
     "    \\toprule",

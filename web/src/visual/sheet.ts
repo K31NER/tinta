@@ -10,7 +10,7 @@ import { baseKeymap, chainCommands, exitCode, toggleMark } from "prosemirror-com
 import { keymap } from "prosemirror-keymap";
 import { inputRules, textblockTypeInputRule, wrappingInputRule } from "prosemirror-inputrules";
 import { splitListItem } from "prosemirror-schema-list";
-import { goToNextCell, tableEditing } from "prosemirror-tables";
+import { goToNextCell, isInTable, tableEditing } from "prosemirror-tables";
 import { dropCursor } from "prosemirror-dropcursor";
 import { gapCursor } from "prosemirror-gapcursor";
 import { h } from "../dom";
@@ -24,6 +24,7 @@ import { buildToolbar } from "./toolbar.ts";
 import { fixTableCols, indent, insertBlocks, insertLatex, insertNode, newTable, outdent, setLink, setStyle, titleEnter, toggleList } from "./commands.ts";
 import { parseBlock, parseInline, scanBlocks } from "./parse.ts";
 import { DEFAULT_FORMAT, readFormat, sheetVars, writeFormat } from "./preamble.ts";
+import { safeHref } from "./model.ts";
 import { openFormatDialog } from "./format.ts";
 
 export interface SheetOptions {
@@ -78,6 +79,7 @@ export function mountSheet(o: SheetOptions): Sheet {
     insert: (text) => replace(text),
   });
   const replaceWithLatex = (pos: number, node: PMNode, text: string) => {
+    if (!o.canEdit) return;
     const tr = view.state.tr.setSelection(node.isInline
       ? TextSelection.create(view.state.doc, pos, pos + node.nodeSize)
       : TextSelection.create(view.state.doc, pos, pos)); // un bloque: se borra y se inserta en su sitio
@@ -222,7 +224,11 @@ export function mountSheet(o: SheetOptions): Sheet {
       const a = abs(st.cursor.anchor), hd = abs(st.cursor.head);
       if (!a || !hd || a.type !== o.ytext || hd.type !== o.ytext) return;
       const pa = binding.fromText(doc, a.index), ph = binding.fromText(doc, hd.index);
-      const u = st.user as { name: string; color: string; colorLight?: string };
+      const raw = st.user as { name: string; color: string; colorLight?: string };
+      // Los colores llegan de otros equipos: solo se aceptan colores hexadecimales.
+      const hex = (c: unknown) => (typeof c === "string" && /^#[0-9a-f]{3,8}$/i.test(c) ? c : null);
+      const color = hex(raw.color) ?? "#888888";
+      const u = { name: String(raw.name ?? ""), color, colorLight: hex(raw.colorLight) ?? undefined };
       // El bloque con el cursor se pinta siempre entero (si no, `content-visibility`
       // recortaría la etiqueta con el nombre, que sobresale por arriba).
       const $c = doc.resolve(Math.min(ph, doc.content.size));
@@ -254,6 +260,8 @@ export function mountSheet(o: SheetOptions): Sheet {
   const undo = () => { binding.undo.undo(); return true; };
   const redo = () => { binding.undo.redo(); return true; };
   const hardBreak = chainCommands(exitCode, (state, dispatch) => {
+    // En una celda, un salto de línea partiría la fila del PDF: no se permite.
+    if (isInTable(state)) return true;
     dispatch?.(state.tr.replaceSelectionWith(S.hard_break.create()).scrollIntoView());
     return true;
   });
@@ -325,7 +333,10 @@ export function mountSheet(o: SheetOptions): Sheet {
     });
     if (url === null) return;
     const u = url.trim();
-    if (u && !/^(https?:\/\/|mailto:)[^\s{}\\%#]+$/.test(u)) { o.status("La dirección debe empezar por https:// (sin espacios ni llaves)", "err"); return; }
+    if (u && u !== "https://" && !safeHref(u)) {
+      o.status("Esa dirección no se puede usar: debe empezar por https:// o mailto:, sin espacios ni llaves, y sin «=/» ni «/../»", "err");
+      return;
+    }
     setLink(u && u !== "https://" ? u : null)(view.state, view.dispatch);
     view.focus();
   }
@@ -350,7 +361,12 @@ export function mountSheet(o: SheetOptions): Sheet {
     nodeViews: nodeViews(vctx),
     editable: () => o.canEdit,
     attributes: { class: "v-doc", spellcheck: "true", lang: "es", role: "textbox", "aria-multiline": "true", "aria-label": o.canEdit ? "Documento (Alt+F10: barra de herramientas)" : "Documento (solo lectura)" },
-    handlePaste: (_v, e) => takeImages([...(e.clipboardData?.files ?? [])]),
+    // Si el portapapeles trae texto (Excel, Word… añaden además una imagen), se pega el texto.
+    handlePaste: (_v, e) => {
+      const types = [...(e.clipboardData?.types ?? [])];
+      if (types.includes("text/html") || types.includes("text/plain")) return false;
+      return takeImages([...(e.clipboardData?.files ?? [])]);
+    },
     handleDrop: (_v, e) => takeImages([...((e as DragEvent).dataTransfer?.files ?? [])]),
     handleKeyDown: (_v, e) => o.onKey(e),
     dispatchTransaction(tr: Transaction) {
@@ -392,7 +408,7 @@ export function mountSheet(o: SheetOptions): Sheet {
       } catch { /* posición fuera de un bloque de texto */ }
       view.focus();
     },
-    insertLatex: (text) => { insertLatex(text)(view.state, view.dispatch); view.focus(); },
+    insertLatex: (text) => { if (!o.canEdit) return; insertLatex(text)(view.state, view.dispatch); view.focus(); },
     addComment: () => void addComment(),
     setErrors: (info) => {
       errBand.hidden = !info;

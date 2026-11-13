@@ -7,7 +7,7 @@
 // Cada bloque de primer nivel recuerda el trozo exacto del que salió (`src`) y el
 // espacio en blanco que lo sigue (`sep`), de modo que serializar sin cambios
 // devuelve exactamente el mismo texto.
-import { CELL_ATTRS, markRank, para, sameMarks, text, type Block, type JMark, type JNode, type Parsed } from "./model.ts";
+import { CELL_ATTRS, markRank, para, safeHref, sameMarks, text, type Block, type JMark, type JNode, type Parsed } from "./model.ts";
 
 export const NOTE_RE = /^\s*%\s*NOTA\s*\[([^\]]*)\]:\s?(.*)$/;
 export const MODE_LINE = "% !TINTA modo=visual";
@@ -313,8 +313,10 @@ export function parseInline(s: string, marks: JMark[] = []): JNode[] {
     }
     if (name === "href") {
       const cmd = readCmd(s, i, 2);
-      if (one(cmd) && cmd!.args.length === 2 && /^[^\s{}\\%#]+$/.test(cmd!.args[0])) {
-        nested(cmd!.args[1], { type: "link", attrs: { href: cmd!.args[0] } });
+      // `\%` y `\#` son como se escriben esos caracteres en la dirección.
+      const href = cmd && /^(?:[^\s{}\\%#]|\\[%#])+$/.test(cmd.args[0] ?? "") ? cmd.args[0].replace(/\\([%#])/g, "$1") : "";
+      if (one(cmd) && cmd!.args.length === 2 && href && safeHref(href)) {
+        nested(cmd!.args[1], { type: "link", attrs: { href } });
         i = cmd!.end;
         continue;
       }
@@ -563,7 +565,9 @@ function parseTitle(t: string): JNode | null {
       fields[c.name] = c.args[0];
     }
   }
-  if (order !== 4) return null;
+  // Sin \title en el bloque, el título está en el preámbulo: si la hoja lo mostrara vacío
+  // y se escribiera en él, se pisaría el autor y la fecha de allí.
+  if (order !== 4 || fields.title === null) return null;
   const field = (type: string, v: string | null) => ({ type, content: v === null ? [] : parseInline(v) });
   const date = fields.date === null ? { type: "doc_date", content: [{ type: "raw_inline", attrs: { tex: "\\today" } }] } : field("doc_date", fields.date);
   return { type: "titleblock", content: [field("doc_title", fields.title), field("doc_author", fields.author ?? ""), date] };
