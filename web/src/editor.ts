@@ -30,6 +30,10 @@ import { findNotes, noteLine, notesExtension } from "./notes";
 import { openPalette, type PaletteMode } from "./palette";
 import { openHistory } from "./history";
 import { isDark, onThemeChange } from "./theme";
+import type { Sheet } from "./visual/sheet";
+
+/** Primera línea de un documento que se abre en modo Visual (ver visual/parse.ts). */
+const VISUAL_MARK = "% !TINTA modo=visual";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|txt|md|bbx|cbx|def|cfg)$/i;
 const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
@@ -98,7 +102,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   let followT: number | undefined;
   const followNow = async (force: boolean) => {
     if (!follow || !session || !TEXT_EXT.test(currentPath)) return;
-    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    const line = view.state.doc.lineAt(Math.min(curSel().head, view.state.doc.length)).number;
     const key = `${currentPath}:${line}`;
     if (!force && key === followKey) return;
     followKey = key;
@@ -122,6 +126,13 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     if (follow) scheduleFollow(true, 0); else pdf.clearMark();
   });
   const compileBtn = h("button", { class: "btn primary", title: "Compilar (Ctrl+S)" }, icons.play(), "Compilar");
+  // Visual | Código: cómo ver el documento principal (lo recuerda cada navegador por proyecto).
+  const modeBtn = (mode: "visual" | "code", label: string, title: string) => h("button", {
+    class: "seg", type: "button", "data-mode": mode, title, onclick: () => void switchMode(mode),
+  }, label);
+  const modeSeg = h("div", { class: "segmented mode-seg", role: "group", "aria-label": "Modo de edición", hidden: true },
+    modeBtn("visual", "Visual", "Escribir sobre la hoja, como en un procesador de textos"),
+    modeBtn("code", "Código", "Ver y editar el código LaTeX"));
   const fileList = h("ul", { class: "file-list" });
   const outlineList = h("ul", { class: "outline" });
   const notesHead = h("div", { class: "sidebar-head outline-head", hidden: true }, h("p", { class: "section-label" }, "Comentarios"));
@@ -237,6 +248,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
             h("span", { class: "sep" }, "/"),
             h("span", { class: "project-name" }, project),
             h("span", { class: "guest-badge", title: "Tus permisos en este proyecto" }, `Invitado · ${ACCESS_LABEL[access]}`)),
+      modeSeg,
       h("span", { class: "spacer" }),
       presence, connDot, statusPill, previewBackBtn,
       access === "full"
@@ -264,6 +276,10 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
             onclick: () => { window.open(`/p/${encodeURIComponent(project)}/vista`, `tinta-vista-${project}`, "popup,width=1100,height=850"); },
           }, icons.external()),
           h("a", { class: "btn ghost", href: `${pdfUrl}?download=true`, download: `${project}.pdf`, title: "Descargar PDF", onclick: (e: Event) => saveHere(e, "pdf") }, icons.download()),
+          h("button", {
+            class: "btn ghost vis-only", title: "Ocultar el PDF (la hoja ocupa todo el ancho)",
+            onclick: () => { pdfOpen = false; remember("tinta.visualPdf", null); setVisualUi(!!sheet); },
+          }, icons.x()),
         ),
         h("div", { class: "pdf-stage" }, pdf.el, finder.bar, pill), problems,
       ),
@@ -359,6 +375,67 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const view = new EditorView({});
   (window as unknown as { __tintaView: EditorView }).__tintaView = view; // para pruebas automáticas
 
+  // ── Modo Visual: la hoja es otra vista del mismo texto. CodeMirror sigue enlazado
+  //    (oculto) al mismo Y.Text, así que notas, historial, esquema, asistente y
+  //    SyncTeX siguen trabajando con posiciones del texto.
+  let sheet: Sheet | null = null;
+  const viewKey = `tinta.view:${project}`;
+  const wantsVisual = (text: string) => { const pref = recall(viewKey); return pref ? pref === "visual" : text.startsWith(VISUAL_MARK); };
+  let pdfOpen = recall("tinta.visualPdf") === "1";
+  function closeSheet(): void {
+    sheet?.destroy();
+    sheet = null;
+  }
+  /** Selección actual en posiciones del texto (de la hoja o del código). */
+  function curSel(): { from: number; to: number; head: number } {
+    if (sheet) return sheet.textSelection();
+    const r = view.state.selection.main;
+    return { from: r.from, to: r.to, head: r.head };
+  }
+  /** Selecciona un tramo del texto y lo muestra (en la hoja o en el código). */
+  function revealText(from: number, to = from): void {
+    const len = view.state.doc.length;
+    if (sheet) { sheet.reveal(Math.min(from, len), Math.min(to, len)); return; }
+    view.dispatch({ selection: { anchor: Math.min(from, len), head: Math.min(to, len) }, scrollIntoView: true });
+    view.focus();
+  }
+  function setVisualUi(on: boolean): void {
+    const ws = root.querySelector<HTMLElement>(".workspace");
+    ws?.classList.toggle("visual", on);
+    toolbar.hidden = on;
+    root.querySelector<HTMLElement>(".panes")?.classList.toggle("vis-closed", on && !pdfOpen);
+    compileBtn.replaceChildren(icons.play(), on ? (pdfOpen ? "Actualizar PDF" : "Ver PDF") : "Compilar");
+    compileBtn.title = on ? "Compila y muestra el PDF a la derecha (Ctrl+S)" : "Compilar (Ctrl+S)";
+    modeSeg.hidden = !(currentPath && currentPath === mainPath && /\.tex$/i.test(currentPath));
+    for (const b of modeSeg.querySelectorAll<HTMLElement>("button")) {
+      const active = (b.dataset.mode === "visual") === on;
+      b.classList.toggle("on", active);
+      b.setAttribute("aria-pressed", String(active));
+    }
+    view.requestMeasure();
+  }
+  /** Cambia entre Visual y Código. Al pasar a Visual un documento sin la marca, se le añade. */
+  async function switchMode(mode: "visual" | "code"): Promise<void> {
+    if (!session || (mode === "visual") === !!sheet) return;
+    const s = session;
+    if (mode === "visual" && !s.text.toString().startsWith(VISUAL_MARK)) {
+      const { analizar } = await import("./visual/parse");
+      const raws = analizar(s.text.toString()).blocks.filter((b) => b.node.type === "raw").length;
+      if (raws && recall("tinta.visualWarned") !== "1") {
+        const ok = await askConfirm("Pasar a modo Visual",
+          `${raws === 1 ? "Una parte" : `${raws} partes`} del documento ${raws === 1 ? "usa" : "usan"} LaTeX que la hoja no sabe mostrar: se ${raws === 1 ? "verá" : "verán"} como ${raws === 1 ? "un bloque" : "bloques"} de código, sin perderse ni cambiar. Doble clic en uno para editarlo.`,
+          "Pasar a Visual");
+        if (!ok) return;
+        remember("tinta.visualWarned", "1");
+      }
+      if (canEdit && session === s) s.doc.transact(() => s.text.insert(0, `${VISUAL_MARK}\n`));
+    }
+    remember(viewKey, mode);
+    const p = currentPath;
+    currentPath = "";
+    await openFile(p);
+  }
+
   const renderPresence = () => {
     if (!session) return;
     const states = [...session.provider.awareness.getStates().entries()];
@@ -384,10 +461,12 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   const openFile = async (path: string) => {
     if (path === currentPath) return;
+    closeSheet();
     session?.destroy();
     session = null;
     currentPath = path;
     markActive();
+    setVisualUi(false);
     if (!TEXT_EXT.test(path)) { showImage(path); return; }
     editorHost.replaceChildren(h("div", { class: "loading" }, "Conectando…"));
     const s = openDoc(project, path, me);
@@ -400,6 +479,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     await s.synced;
     if (session !== s) return; // se cambió de archivo mientras tanto
     const undoManager = new Y.UndoManager(s.text);
+    const visual = path === mainPath && /\.tex$/i.test(path) && wantsVisual(s.text.toString());
     view.setState(EditorState.create({
       doc: s.text.toString(),
       extensions: [
@@ -416,7 +496,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         EditorView.lineWrapping,
         EditorState.readOnly.of(!canEdit),
         EditorView.editable.of(canEdit),
-        yCollab(s.text, s.provider.awareness, { undoManager }),
+        // En Visual el cursor lo publica la hoja: CodeMirror (oculto) no debe pisarlo.
+        yCollab(s.text, visual ? null : s.provider.awareness, { undoManager }),
         latexAssist(sym, () => projectFiles),
         EditorView.updateListener.of((u) => {
           if (u.selectionSet || u.docChanged) { markOutline(); scheduleFollow(); }
@@ -434,7 +515,48 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         ])),
       ],
     }));
+    if (visual) {
+      editorHost.replaceChildren(h("div", { class: "loading" }, "Preparando la hoja…"));
+      const { mountSheet } = await import("./visual/sheet");
+      if (session !== s) return;
+      sheet = mountSheet({
+        ytext: s.text, awareness: s.provider.awareness, user: me, canEdit,
+        fileUrl: (p) => fileUrl(project, p),
+        uploadImages: (files) => uploadFigures(files),
+        tools: toolCtx,
+        openFormula: (c) => void openFormulaTool(c),
+        openChart: (c) => void openChartTool(c),
+        openDiagram: (c) => void openDiagramTool(c),
+        status: (m, k = "ok") => setStatus(m, k),
+        onChange: () => { markOutline(); scheduleFollow(); assistantDock?.refreshSelection?.(); },
+        onKey: (e) => {
+          const mod = e.ctrlKey || e.metaKey;
+          const k = e.key.toLowerCase();
+          let run: (() => void) | null = null;
+          if (mod && !e.shiftKey && !e.altKey && k === "s") run = () => void compileNow();
+          else if (mod && !e.shiftKey && !e.altKey && k === "p") run = () => palette("files");
+          else if (mod && e.shiftKey && !e.altKey && k === "f") run = () => palette("search");
+          else if (e.altKey && !mod && e.key === "Enter") run = () => void syncToPdf();
+          else if (mod && e.shiftKey && k === "i") run = () => assistantDock?.querySelector<HTMLTextAreaElement>(".ai-input")?.focus();
+          if (!run) return false;
+          e.preventDefault();
+          run();
+          return true;
+        },
+        openCode: () => void switchMode("code"),
+      });
+      editorHost.replaceChildren(sheet.dom);
+      setVisualUi(true);
+      if (lastResult) showProblems(lastResult);
+      renderNotes();
+      renderPresence();
+      sheet.focus();
+      markOutline();
+      scheduleFollow(true);
+      return;
+    }
     editorHost.replaceChildren(view.dom);
+    setVisualUi(false);
     paintLint();
     renderNotes();
     renderPresence();
@@ -501,6 +623,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     const all = res.diagnostics;
     const errors = all.filter((d) => d.severity === "error").length;
     const warnings = all.length - errors;
+    sheet?.setErrors(!res.ok ? { count: Math.max(1, errors), repair: assistantDock ? () => void autoRepair(all, res.log) : undefined } : null);
     if (all.length === 0 && res.ok) { problems.replaceChildren(); return; }
     const redraw = () => { if (lastResult) showProblems(lastResult); };
     const diags = hideWarnings ? all.filter((d) => d.severity === "error") : all;
@@ -564,8 +687,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     if (d.file && d.file !== currentPath && TEXT_EXT.test(d.file)) await openFile(d.file);
     if (d.line && session) {
       const line = view.state.doc.line(Math.min(Math.max(1, d.line), view.state.doc.lines));
-      view.dispatch({ selection: { anchor: line.from }, scrollIntoView: true });
-      view.focus();
+      revealText(line.from);
     }
   };
 
@@ -598,13 +720,17 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   /** Marca la sección en la que está el cursor (si es del archivo abierto). */
   const markOutline = () => {
     if (!session || outline.length === 0) return;
-    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    const line = view.state.doc.lineAt(Math.min(curSel().head, view.state.doc.length)).number;
     let current = -1;
     outline.forEach((o, i) => { if (o.file === currentPath && o.line <= line) current = i; });
     for (const b of outlineList.querySelectorAll<HTMLElement>("button[data-i]")) b.classList.toggle("active", Number(b.dataset.i) === current);
   };
 
-  compileBtn.addEventListener("click", () => void compileNow());
+  compileBtn.addEventListener("click", () => {
+    // En Visual el PDF va oculto: «Ver PDF» lo muestra a la derecha.
+    if (sheet && !pdfOpen) { pdfOpen = true; remember("tinta.visualPdf", "1"); setVisualUi(true); }
+    void compileNow();
+  });
   onThemeChange(() => { if (session) view.dispatch({ effects: themeBox.reconfigure(editorTheme(isDark())) }); });
 
   // ── PDF en ventana aparte: mientras esté abierta, la vista previa de aquí se
@@ -672,6 +798,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     if (status !== 401 && status !== 403 && status < 500) return;
     ended = true;
     stopEvents();
+    closeSheet();
     session?.destroy();
     session = null;
     document.body.append(h("div", { class: "overlay" }, h("div", { class: "card" },
@@ -701,14 +828,11 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     assistantDock = createAssistant({
       project,
       text: () => (session && TEXT_EXT.test(currentPath) ? { path: currentPath, ytext: session.text } : null),
-      selection: () => { const r = view.state.selection.main; return { from: r.from, to: r.to, head: r.head }; },
+      selection: () => curSel(),
       files: () => projectFiles,
       main: () => mainPath,
       problems: () => lastResult?.diagnostics ?? [],
-      reveal: (from, to) => {
-        const len = view.state.doc.length;
-        view.dispatch({ selection: { anchor: Math.min(from, len), head: Math.min(to, len) }, scrollIntoView: true });
-      },
+      reveal: (from, to) => revealText(from, to),
       voice: (insert) => ("mediaDevices" in navigator && typeof MediaRecorder !== "undefined" ? micButton(insert, (msg, kind) => setStatus(msg, kind)) : null),
     });
     editorPane.append(assistantDock);
@@ -725,6 +849,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       return view.state.sliceDoc(r.from, r.to);
     },
     insert: (text) => {
+      if (sheet) { sheet.insertLatex(text); return; }
       if (!session || !TEXT_EXT.test(currentPath)) { setStatus("Abre un archivo .tex para insertar ahí", "err"); return; }
       const r = view.state.selection.main;
       const lineStart = view.state.doc.lineAt(r.from).from;
@@ -804,6 +929,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     const inside = (p: string | null) => !!p && (p === path || p.startsWith(path + "/"));
     const wasOpen = inside(currentPath) ? currentPath : "";
     if (wasOpen) {
+      closeSheet();
       session?.destroy();
       session = null;
       currentPath = "";
@@ -835,14 +961,14 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const palette = (mode: PaletteMode) => openPalette({
     project,
     files: () => [...knownFiles],
-    selection: () => (session ? view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to) : ""),
+    selection: () => { if (!session) return ""; const r = curSel(); return view.state.sliceDoc(Math.min(r.from, r.to), Math.max(r.from, r.to)); },
     open: (file, line, col, len) => void (async () => {
       if (line && TEXT_EXT.test(file)) {
         await jumpTo({ file, line });
         if (session && currentPath === file && col !== undefined) {
           const l = view.state.doc.line(Math.min(line, view.state.doc.lines));
           const from = Math.min(l.from + col, l.to);
-          view.dispatch({ selection: { anchor: from, head: Math.min(from + (len ?? 0), l.to) }, scrollIntoView: true });
+          revealText(from, Math.min(from + (len ?? 0), l.to));
         }
         return;
       }
@@ -853,7 +979,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   }, mode);
   window.addEventListener("keydown", (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || !root.isConnected) return;
-    if ((document.activeElement as HTMLElement | null)?.closest(".cm-editor, dialog")) return; // el editor tiene sus atajos
+    if ((document.activeElement as HTMLElement | null)?.closest(".cm-editor, .ProseMirror, dialog")) return; // el editor tiene sus atajos
     const k = e.key.toLowerCase();
     if (k === "p" && !e.shiftKey) { e.preventDefault(); palette("files"); }
     else if (k === "f" && e.shiftKey) { e.preventDefault(); palette("search"); }
@@ -887,7 +1013,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     notesList.replaceChildren(...notes.map((n) => h("li", {},
       h("button", {
         class: "note", title: `Línea ${n.line} · clic para ir`,
-        onclick: () => { view.dispatch({ selection: { anchor: n.from }, scrollIntoView: true }); view.focus(); },
+        onclick: () => revealText(n.from),
       }, h("span", { class: "note-who" }, n.author || "Nota"), h("span", { class: "note-text" }, n.text || "(vacío)")),
       canEdit ? h("button", {
         class: "row-del note-done", title: "Resolver: quita el comentario", "aria-label": "Resolver comentario",
@@ -900,6 +1026,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       }, icons.check()) : null)));
   }
   async function addNote(): Promise<void> {
+    if (sheet) { sheet.addComment(); return; }
     if (!canEdit || !session || !TEXT_EXT.test(currentPath)) return;
     const at = view.state.doc.lineAt(view.state.selection.main.head);
     const text = await askText("Comentar esta línea", { label: `Línea ${at.number}. Lo verán todos los que editan el documento; no sale en el PDF.`, ok: "Comentar" });
@@ -911,6 +1038,26 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   }
 
   // ── Pegar o soltar imágenes en el código: se suben a figuras/ y se insertan ──
+  /** Sube imágenes a figuras/ (las capturas pegadas reciben un nombre con la fecha). Devuelve sus rutas. */
+  async function uploadFigures(files: File[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const file of files) {
+      const ext = /\.(png|jpe?g|pdf|eps)$/i.exec(file.name)?.[1].toLowerCase() ?? (file.type === "image/jpeg" ? "jpg" : "png");
+      const generic = !file.name || /^image\.(png|jpe?g)$/i.test(file.name);
+      const d = new Date();
+      const two = (n: number) => String(n).padStart(2, "0");
+      const stem = generic ? `imagen-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}` : safeName(file.name.replace(/\.[^.]+$/, ""));
+      let name = `figuras/${stem}.${ext}`;
+      for (let n = 2; knownFiles.has(name) || out.includes(name); n++) name = `figuras/${stem}-${n}.${ext}`;
+      setStatus(`Subiendo ${name}…`, "busy");
+      await putFile(project, name, file);
+      knownFiles.add(name);
+      out.push(name);
+    }
+    await refreshFiles();
+    return out;
+  }
+
   function takeImages(e: Event, list: FileList | null | undefined): boolean {
     const files = [...(list ?? [])].filter((f) => /^image\/(png|jpeg)$/.test(f.type) || /\.(png|jpe?g|pdf|eps)$/i.test(f.name));
     if (!files.length || !canEdit || !session) return false;
@@ -954,6 +1101,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     if (!ok) return;
     // Si está abierto aquí, cerrarlo antes (el servidor no borra lo que se está editando).
     if (inside(currentPath)) {
+      closeSheet();
       session?.destroy();
       session = null;
       currentPath = "";
@@ -1137,7 +1285,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   // ── SyncTeX ──
   const syncToPdf = async () => {
     if (!session || !TEXT_EXT.test(currentPath)) return;
-    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    const line = view.state.doc.lineAt(Math.min(curSel().head, view.state.doc.length)).number;
     try {
       pdf.highlight(await synctexView(project, currentPath, line));
     } catch (e) {
