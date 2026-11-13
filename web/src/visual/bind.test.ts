@@ -93,6 +93,22 @@ test("espacio final de la hoja: no se pierde cuando llega un cambio ajeno", () =
   assert.equal(first, "Primer párrafo. a0 a1");
 });
 
+test("dos personas teclean espacio y letra al final del mismo párrafo: no se pierde ningún espacio", () => {
+  const { a, b, bind, view, typeSheet } = setup();
+  typeSheet("Primer", " ");
+  const t = b;
+  t.insert(t.toString().indexOf("Primer párrafo. ") + "Primer párrafo. ".length, " ");
+  bind.pull();
+  let first = "";
+  view.state.doc.forEach((c) => { if (!first && c.textContent.startsWith("Primer")) first = c.textContent; });
+  assert.equal(first, "Primer párrafo.  ");
+  typeSheet("Primer", "A");
+  t.insert(t.toString().indexOf("Primer párrafo.") + "Primer párrafo.  A".length, "B");
+  bind.pull();
+  assert.equal(a.toString(), b.toString());
+  assert.ok(/Primer párrafo\. {2}(AB|BA)\n/.test(a.toString()), JSON.stringify(a.toString().split("\n")[3]));
+});
+
 test("al azar: hoja y otro usuario a la vez, sin análisis entre medias, nada se pierde", () => {
   let seed = 7;
   const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };

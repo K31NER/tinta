@@ -223,6 +223,10 @@ export function mountSheet(o: SheetOptions): Sheet {
       if (!a || !hd || a.type !== o.ytext || hd.type !== o.ytext) return;
       const pa = binding.fromText(doc, a.index), ph = binding.fromText(doc, hd.index);
       const u = st.user as { name: string; color: string; colorLight?: string };
+      // El bloque con el cursor se pinta siempre entero (si no, `content-visibility`
+      // recortaría la etiqueta con el nombre, que sobresale por arriba).
+      const $c = doc.resolve(Math.min(ph, doc.content.size));
+      if ($c.depth >= 1) decos.push(Decoration.node($c.before(1), $c.after(1), { class: "v-live" }));
       if (pa !== ph) decos.push(Decoration.inline(Math.min(pa, ph), Math.max(pa, ph), { style: `background:${u.colorLight ?? u.color + "33"}` }));
       decos.push(Decoration.widget(ph, () => {
         const caret = h("span", { class: "v-caret", style: `border-color:${u.color}` }, h("span", { class: "v-caret-name", style: `background:${u.color}` }, u.name));
@@ -263,6 +267,8 @@ export function mountSheet(o: SheetOptions): Sheet {
     "Mod-Enter": insertNode(S.page_break.create()),
     "Mod-Alt-m": () => { void addComment(); return true; },
     "Shift-Enter": hardBreak,
+    // Como en Word y Docs: Alt+F10 lleva a la barra de herramientas.
+    "Alt-F10": () => { toolbar.focus(); return true; },
     Enter: chainCommands(titleEnter, splitListItem(S.list_item)),
     Tab: chainCommands(goToNextCell(1), indent, () => true),
     "Shift-Tab": chainCommands(goToNextCell(-1), outdent, () => true),
@@ -343,7 +349,7 @@ export function mountSheet(o: SheetOptions): Sheet {
     }),
     nodeViews: nodeViews(vctx),
     editable: () => o.canEdit,
-    attributes: { class: "v-doc", spellcheck: "true", lang: "es" },
+    attributes: { class: "v-doc", spellcheck: "true", lang: "es", role: "textbox", "aria-multiline": "true", "aria-label": o.canEdit ? "Documento (Alt+F10: barra de herramientas)" : "Documento (solo lectura)" },
     handlePaste: (_v, e) => takeImages([...(e.clipboardData?.files ?? [])]),
     handleDrop: (_v, e) => takeImages([...((e as DragEvent).dataTransfer?.files ?? [])]),
     handleKeyDown: (_v, e) => o.onKey(e),

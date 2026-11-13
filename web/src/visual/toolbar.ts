@@ -30,7 +30,7 @@ export interface ToolbarActions {
 
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
-export function buildToolbar(view: () => EditorView, act: ToolbarActions): { dom: HTMLElement; update(state: EditorState): void } {
+export function buildToolbar(view: () => EditorView, act: ToolbarActions): { dom: HTMLElement; focus(): void; update(state: EditorState): void } {
   const run = (cmd: (s: EditorState, d?: EditorView["dispatch"]) => boolean) => () => {
     const v = view();
     cmd(v.state, v.dispatch);
@@ -145,5 +145,37 @@ export function buildToolbar(view: () => EditorView, act: ToolbarActions): { dom
     h("span", { class: "spacer" }),
     btn("Formato del documento: fuente, tamaño, márgenes, interlineado", h("span", { class: "v-tb-fmt" }, icons.format(), "Formato"), () => act.format()),
   );
-  return { dom, update: (s) => updaters.forEach((u) => u(s)) };
+
+  // Teclado (patrón «toolbar» de ARIA): la barra es una sola parada de Tab; dentro,
+  // las flechas mueven el foco, Inicio/Fin van a los extremos y Escape vuelve a la hoja.
+  const items = () => [...dom.querySelectorAll<HTMLElement>("button.v-tb, select.v-tb-style")]
+    .filter((e) => !(e as HTMLButtonElement).disabled && !e.closest("[hidden]"));
+  const rove = (to: HTMLElement | undefined) => {
+    if (!to) return;
+    for (const e of dom.querySelectorAll<HTMLElement>("button.v-tb, select.v-tb-style")) e.tabIndex = e === to ? 0 : -1;
+    to.focus();
+  };
+  dom.addEventListener("keydown", (e) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    if (i < 0) return;
+    const next = { ArrowRight: list[(i + 1) % list.length], ArrowLeft: list[(i - 1 + list.length) % list.length], Home: list[0], End: list[list.length - 1] }[e.key];
+    if (next && !(e.key.startsWith("Arrow") && document.activeElement?.tagName === "SELECT" && e.altKey)) { e.preventDefault(); rove(next); }
+    else if (e.key === "Escape") { e.preventDefault(); view().focus(); }
+  });
+  dom.addEventListener("focusin", (e) => { if (items().includes(e.target as HTMLElement)) rove(e.target as HTMLElement); });
+  dom.querySelectorAll<HTMLElement>("button.v-tb, select.v-tb-style").forEach((e, k) => { e.tabIndex = k === 0 ? 0 : -1; });
+  const focus = () => {
+    const cur = items().find((e) => e.tabIndex === 0) ?? items()[0];
+    cur?.focus();
+  };
+  return {
+    dom,
+    focus,
+    update: (s) => {
+      updaters.forEach((u) => u(s));
+      // Si el elemento con la parada de Tab quedó desactivado, se pasa a otro.
+      if (!items().some((e) => e.tabIndex === 0)) { const f = items()[0]; if (f) f.tabIndex = 0; }
+    },
+  };
 }

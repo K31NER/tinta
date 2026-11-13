@@ -999,6 +999,7 @@ body.resizing .pdf-scroll, body.resizing .cm-editor { pointer-events: none; }
 .v-tb:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 .v-tb.on { background: var(--accent-soft); color: var(--accent); }
 .v-tb:disabled { opacity: .35; cursor: default; }
+.v-tb:focus-visible, .v-tb-style:focus-visible, .v-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .v-tb .icon { width: 17px; height: 17px; }
 .v-tb-txt { font-size: 15px; line-height: 1; font-family: Georgia, "Times New Roman", serif; }
 .v-tb-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
@@ -1027,6 +1028,11 @@ body.resizing .pdf-scroll, body.resizing .cm-editor { pointer-events: none; }
 @media (max-width: 900px) { .v-page { padding: 32px 22px; min-height: 0; } }
 .v-doc { outline: none; position: relative; word-wrap: break-word; white-space: pre-wrap; white-space: break-spaces; font-variant-ligatures: none; hyphens: auto; counter-reset: sec sub subsub fig tab fn; caret-color: #111; }
 .v-doc ::selection { background: #b4d5fe; }
+/* Documentos largos: el navegador no maqueta lo que no se ve (de 65 a 25 ms por tecla en
+   50 páginas). Solo bloques de texto: recorta lo que sobresale, y las figuras o los bloques
+   LaTeX tienen tiradores y etiquetas fuera de su caja. */
+.v-doc > p, .v-doc > ul, .v-doc > ol, .v-doc > blockquote, .v-doc > h1, .v-doc > h2, .v-doc > h3 { content-visibility: auto; contain-intrinsic-size: auto 3em; }
+.v-doc > .v-live { content-visibility: visible; }
 .v-doc p { margin: 0; text-align: justify; }
 .v-doc > p + p, .v-doc blockquote p + p { text-indent: 1.5em; }
 .v-doc h1, .v-doc h2, .v-doc h3 { font-weight: 700; line-height: 1.25; margin: 1.3em 0 .55em; }

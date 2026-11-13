@@ -106,7 +106,12 @@ export function insertBlocks(nodes: PMNode[]): Command {
 /** Inserta LaTeX (lo que devuelven las herramientas Fórmula, Gráfica o Diagrama) como nodos de la hoja. */
 export function insertLatex(text: string): Command {
   return (state, dispatch) => {
-    const blocks = scanBlocks(text.trim()).map((b) => ({ json: parseBlock(b.src), src: b.src }));
+    const blocks = scanBlocks(text.trim()).map((b) => {
+      const json = parseBlock(b.src);
+      // Una fórmula nueva se escribe limpia (sin los espacios de quien la generó).
+      if (json.type === "math_display" && json.attrs) json.attrs = { ...json.attrs, tex: String(json.attrs.tex).trim() };
+      return { json, src: b.src };
+    });
     if (!blocks.length) return false;
     if (blocks.length === 1 && blocks[0].json.type === "paragraph") {
       const nodes = parseInline(text.trim()).map((j) => schema.nodeFromJSON(j));

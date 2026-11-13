@@ -624,7 +624,10 @@ export function parseBlock(src: string, depth = 0): JNode {
     return raw;
   }
   if (/\n[ \t\r]*\n/.test(t)) return raw;
-  return para(parseInline(t));
+  // Los espacios al final de un párrafo se conservan como texto: quien escribe en la hoja
+  // acaba de teclear uno, y si se perdieran al reanalizar (por un cambio ajeno) desaparecería.
+  const sp = /[ \t]+$/.exec(src.replace(/\r+$/, ""))?.[0] ?? "";
+  return para(parseInline(t + sp));
 }
 
 const cache = new Map<string, JNode>();

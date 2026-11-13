@@ -122,6 +122,22 @@ Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) p
 - El menú de cada proyecto también tiene *Renombrar*, *Exportar en .zip* y *Eliminar*.
 - Se guardan en `.tinta-inicio.json`, dentro de la carpeta de proyectos, y se mantienen al renombrar o borrar proyectos. Los invitados no tienen acceso.
 
+### Modo Visual
+
+Para escribir como en Word o Google Docs sin ver LaTeX. Al crear un proyecto, elige **Visual** (se recuerda) y una de sus plantillas: *En blanco*, *Trabajo de clase* o *Artículo*. En el editor, el interruptor **Visual | Código** junto al nombre cambia de vista en cualquier momento; es una preferencia de cada persona: uno puede escribir en Visual y otro, a la vez, en Código.
+
+- **La hoja es el documento.** Lo que escribes se guarda al momento como LaTeX en `main.tex` (la única fuente: no hay otro formato escondido). La primera línea, `% !TINTA modo=visual`, hace que se abra en Visual.
+- **Barra de herramientas:** deshacer y rehacer, estilo (texto normal, Título 1–3), negrita, cursiva, subrayado, color, enlace, alineación, listas, sangría, imagen, tabla, fórmula, gráfica, diagrama, nota al pie, salto de página, comentario y **Formato** (fuente, tamaño, márgenes, interlineado y papel del documento entero). **Alt+F10** lleva el foco a la barra; las flechas se mueven por ella y Escape vuelve a la hoja.
+- **Atajos:** los de Word: **Ctrl+B/I/U**, **Ctrl+Alt+1/2/3** (títulos) y **Ctrl+Alt+0** (normal), **Ctrl+Mayús+8/7** (listas), **Tab/Mayús+Tab** (sangría, o celda siguiente en una tabla), **Ctrl+K** (enlace), **Ctrl+Enter** (salto de página), **Mayús+Enter** (salto de línea), **Ctrl+Alt+M** (comentario). Y al escribir: `# ` título, `- ` lista, `1. ` lista numerada, `> ` cita.
+- **Imágenes:** botón, pegar o arrastrar; se suben a `figuras/`. El tirador del borde cambia el ancho; el pie se escribe debajo.
+- **Tablas:** con cabecera; al estar dentro, la barra muestra *+ Fila*, *+ Col*, *− Fila*, *− Col* y la alineación de la columna.
+- **El PDF** va oculto para dejar sitio a la hoja: **Ver PDF** lo compila y lo muestra al lado; la × lo vuelve a ocultar. Si hubiera un error de LaTeX, una banda encima de la hoja ofrece *Autoreparar* o *Ver en Código*.
+- **Lo que la hoja no sabe mostrar** (un paquete raro, un entorno propio…) aparece como un bloque gris «LaTeX» que se conserva tal cual; doble clic para editarlo. Al pasar a Visual un documento con partes así, Tinta avisa una vez.
+- **El asistente de IA** sigue funcionando en Visual: edita el `.tex` y la hoja se actualiza sola.
+- **Invitados de solo lectura** ven la hoja sin barra y sin poder escribir.
+
+**Fuera de esta versión** (para eso, modo Código): celdas combinadas y tablas largas que parten página, columnas, encabezados y pies de página, numeración de páginas configurable, bibliografía con `.bib` y `\cite` (en Visual las referencias se escriben como lista), varios archivos con `\input` (un proyecto Visual es un solo `main.tex`; un `\input` se ve como bloque LaTeX) y paginación real en la hoja (la da el PDF). La fuente y el tamaño se eligen para todo el documento en *Formato*, no por tramos de texto.
+
 ### En el editor
 
 | Acción | Cómo |
