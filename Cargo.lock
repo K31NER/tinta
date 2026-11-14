@@ -4560,7 +4560,7 @@ dependencies = [
 
 [[package]]
 name = "tinta"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4601,12 +4601,13 @@ dependencies = [
 
 [[package]]
 name = "tinta-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "directories",
  "open",
  "percent-encoding",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

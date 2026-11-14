@@ -425,6 +425,8 @@ input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--acc
 .small-modal h2 { margin-bottom: 8px; }
 .small-modal p { margin: 0 0 14px; line-height: 1.5; }
 .small-modal .field { width: 100%; margin-bottom: 4px; }
+.small-modal .field-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.small-modal .field-label .field { margin-top: 4px; color: var(--text); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
 /* ───────── Esquema ───────── */

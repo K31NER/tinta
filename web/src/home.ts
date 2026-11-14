@@ -1,9 +1,9 @@
 // Portada: barra lateral (todos, favoritos y grupos) y proyectos en cuadrícula o lista.
 import {
-  createProject, deleteProject, exportUrl, getOrganize, importProject, listProjects, renameProject, saveOrganize,
+  appInfo, createProject, deleteProject, exportUrl, getOrganize, importProject, joinInvite, listProjects, renameProject, saveOrganize,
   type Organize,
 } from "./api";
-import { askConfirm, askText, contextMenu, type MenuItem } from "./ui";
+import { askConfirm, askJoin, askText, contextMenu, type MenuItem } from "./ui";
 import { openSettings } from "./settings";
 import { h } from "./dom";
 import { icons } from "./icons";
@@ -147,6 +147,23 @@ export async function renderHome(root: HTMLElement): Promise<void> {
   const where = h("p", { class: "hs-where" });
   const search = h("input", { class: "hs-search-in", type: "search", placeholder: "Buscar", "aria-label": "Buscar proyectos" }) as HTMLInputElement;
   const viewSeg = h("div", { class: "hs-views", role: "group", "aria-label": "Vista" });
+  // «Unirse» (solo en la app de escritorio): abre la invitación de otra persona
+  // en una ventana de Tinta en lugar del navegador.
+  const joinBtn = h("button", { class: "btn", hidden: true, title: "Entrar al proyecto de otra persona con su enlace de invitación", onclick: () => void join() }, icons.join(), "Unirse");
+  void appInfo().then((i) => { joinBtn.hidden = !i.desktop; }, () => {});
+  async function join(): Promise<void> {
+    let saved = "";
+    try { saved = localStorage.getItem("tinta.name") ?? ""; } catch { /* nada */ }
+    await askJoin(saved, async (url, name) => {
+      try {
+        await joinInvite(url, name);
+        try { localStorage.setItem("tinta.name", name); } catch { /* nada */ }
+        return null;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    });
+  }
 
   // ── Estado ──
   let all: Proj[] = [];
@@ -414,6 +431,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
       h("span", { class: "spacer" }),
       h("label", { class: "hs-search" }, icons.search(), search),
       viewSeg,
+      joinBtn,
       h("button", { class: "btn", title: "Importar un .tex (con sus imágenes) o un .zip de Overleaf", onclick: () => fileInput.click() }, icons.upload(), "Importar"),
       h("button", { class: "btn primary", onclick: () => void newProject() }, icons.plus(), "Nuevo"),
     ),

@@ -78,6 +78,8 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   const access = role === "local" ? "full" : (who.access ?? "edit");
   const canEdit = access !== "view";
   const ACCESS_LABEL = { view: "Solo ver", edit: "Editor", full: "Completo" } as const;
+  /** Invitado que entró desde la app de escritorio de Tinta («Unirse»), no desde el navegador. */
+  const inApp = role === "remote" && (window as unknown as { __tintaApp?: boolean }).__tintaApp === true;
 
   // ── Estructura ──
   const statusPill = h("span", { class: "status-pill" });
@@ -254,7 +256,9 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       access === "full"
         ? h("a", {
             class: "btn", href: exportUrl(project), download: `${project}.zip`, onclick: (e: Event) => saveHere(e, "zip"),
-            title: role === "local" ? "Descargar el proyecto completo en .zip" : "Descargar una copia del proyecto en .zip (se puede importar en Tinta u Overleaf)",
+            title: role === "local" ? "Descargar el proyecto completo en .zip"
+              : inApp ? "Copiar el proyecto en tus proyectos de Tinta"
+              : "Descargar una copia del proyecto en .zip (se puede importar en Tinta u Overleaf)",
           }, icons.download(), role === "local" ? "Exportar" : "Clonar")
         : null,
       role === "local" ? h("button", { class: "btn", onclick: () => openInviteDialog(project) }, icons.share(), "Invitar") : null,
@@ -356,6 +360,15 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
   let desktop = false;
   if (role === "local") void appInfo().then((i) => { desktop = i.desktop; }, () => {});
   function saveHere(e: Event, what: "pdf" | "zip"): void {
+    // Invitado dentro de la app de Tinta: «Clonar» abre la descarga como página y
+    // la app la intercepta para copiar el proyecto en sus proyectos.
+    if (role === "remote" && inApp && what === "zip") {
+      e.preventDefault();
+      setStatus("Copiando en tus proyectos…", "busy");
+      location.assign(exportUrl(project));
+      setTimeout(() => setStatus(""), 4000);
+      return;
+    }
     if (!desktop) return; // navegador: descarga normal del enlace
     e.preventDefault();
     setStatus("Guardando en Descargas…", "busy");
