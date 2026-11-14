@@ -64,6 +64,7 @@ export const icons = {
   locate: () => svg(`<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>`),
   // Barra del modo Visual
   redo: () => svg(`<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`),
+  join: () => svg(`<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5M15 12H3"/>`),
   link: () => svg(`<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`),
   alignLeft: () => svg(`<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>`),
   alignCenter: () => svg(`<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>`),

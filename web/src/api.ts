@@ -271,3 +271,8 @@ export async function aiAsk(messages: ChatMsg[], signal?: AbortSignal): Promise<
   if (!text && error) throw new Error(error);
   return { text, model };
 }
+
+/** App de escritorio: abre la invitación de otra persona en una ventana de Tinta. */
+export async function joinInvite(url: string, name: string): Promise<void> {
+  await check(await fetch("/api/app/join", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url, name }) }));
+}

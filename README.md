@@ -263,6 +263,12 @@ Hay tres niveles de permisos:
 
 Cada enlace nuevo es distinto. El invitado solo accede a **ese proyecto**: no puede ver tus otros proyectos, crear proyectos, invitar a otros ni tocar el túnel. Lo que escribe se guarda en tu disco.
 
+### Entrar desde la app de Tinta
+
+Si el invitado tiene la app de escritorio, puede entrar sin pasar por el navegador: en la portada pulsa **Unirse**, pega el enlace de invitación y escribe el nombre con el que va a entrar. El proyecto se abre en una ventana de Tinta y, si el enlace tiene permiso **Completo**, **Clonar** copia el proyecto directamente en sus proyectos (con otro nombre si ya tiene uno igual) y le ofrece abrirlo. El mismo enlace sigue sirviendo en el navegador para quien no tenga la app.
+
+Esa ventana solo abre enlaces de invitación de Tinta (`https://….trycloudflare.com/join/…`) y no sale de esa página: cualquier otro enlace se abre en el navegador.
+
 ## Seguridad
 
 Lo que se ha hecho:

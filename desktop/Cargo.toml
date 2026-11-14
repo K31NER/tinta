@@ -1,6 +1,6 @@
 [package]
 name = "tinta-desktop"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Tinta como app de escritorio (ventana nativa con el WebView del sistema)"
 license = "MIT"
@@ -22,6 +22,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 tokio = { version = "1", features = ["time"] }
 percent-encoding = "2"
+serde_json = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 trash = "5"

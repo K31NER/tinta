@@ -88,3 +88,40 @@ export function contextMenu(x: number, y: number, items: (MenuItem | "sep")[]): 
   window.addEventListener("keydown", esc, true);
   window.addEventListener("blur", close);
 }
+
+/** Pide el enlace de invitación y el nombre con el que se entra. `submit` devuelve
+ *  un mensaje de error (y el diálogo sigue abierto) o null si todo fue bien. */
+export async function askJoin(defaultName: string, submit: (url: string, name: string) => Promise<string | null>): Promise<boolean> {
+  const url = h("input", { class: "field", placeholder: "https://….trycloudflare.com/join/…", "aria-label": "Enlace de invitación", autocomplete: "off", spellcheck: false }) as HTMLInputElement;
+  const name = h("input", { class: "field", value: defaultName, "aria-label": "Tu nombre", autocomplete: "off", spellcheck: false, maxlength: "40" }) as HTMLInputElement;
+  const msg = h("p", { class: "error-msg", role: "alert" });
+  const v = await modal((close) => {
+    const okBtn = h("button", { type: "submit", class: "btn primary" }, "Entrar") as HTMLButtonElement;
+    const send = async (e: Event) => {
+      e.preventDefault();
+      const u = url.value.trim(), n = name.value.trim();
+      if (!u) { url.focus(); return; }
+      if (!n) { name.focus(); return; }
+      okBtn.disabled = true;
+      msg.textContent = "";
+      const err = await submit(u, n);
+      okBtn.disabled = false;
+      if (err) { msg.textContent = err; url.focus(); } else close(true);
+    };
+    queueMicrotask(() => url.focus());
+    return [
+      h("form", { onsubmit: send },
+        h("h2", {}, "Unirse a un proyecto"),
+        h("p", { class: "muted" }, "Pega el enlace de invitación que te enviaron. El proyecto se abrirá en una ventana de Tinta y, si te dejan clonarlo, «Clonar» lo copiará en tus proyectos."),
+        h("label", { class: "field-label" }, "Enlace de invitación", url),
+        h("label", { class: "field-label" }, "Tu nombre (lo verán los demás)", name),
+        msg,
+        h("div", { class: "modal-actions" },
+          h("button", { type: "button", class: "btn", onclick: () => close(null) }, "Cancelar"),
+          okBtn,
+        ),
+      ),
+    ];
+  });
+  return v === true;
+}

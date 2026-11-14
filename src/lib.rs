@@ -6,6 +6,7 @@ pub mod config;
 pub mod deps;
 pub mod history;
 pub mod import;
+pub mod join;
 pub mod organize;
 pub mod paths;
 pub mod projects;

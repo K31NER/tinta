@@ -61,6 +61,7 @@ pub fn local_routes() -> Router<Shared> {
         .route("/api/invites/{id}", axum::routing::delete(revoke_invite).patch(set_invite_role))
         .route("/api/app", get(app_info))
         .route("/api/app/uninstall", post(app_uninstall))
+        .route("/api/app/join", post(app_join))
         .route("/api/projects/{name}/save", post(save_to_downloads))
         .route("/api/projects/{name}/thumb", get(get_thumb).put(put_thumb))
         .route("/api/projects/{name}/history", get(history_list))
@@ -832,6 +833,18 @@ async fn app_info(State(st): State<Shared>) -> Json<serde_json::Value> {
 
 async fn app_uninstall() -> ApiResult<Json<serde_json::Value>> {
     crate::app::uninstall().map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct JoinReq {
+    url: String,
+    name: String,
+}
+
+/// App de escritorio: abre la invitación de otra persona en una ventana de Tinta.
+async fn app_join(Json(req): Json<JoinReq>) -> ApiResult<Json<serde_json::Value>> {
+    crate::app::join(&req.url, &req.name).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(json!({ "ok": true })))
 }
 

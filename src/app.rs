@@ -4,17 +4,34 @@
 use std::sync::OnceLock;
 
 pub type Action = Box<dyn Fn() -> anyhow::Result<()> + Send + Sync>;
+/// Abre una invitación (enlace ya validado, nombre del invitado) en una ventana de la app.
+pub type JoinAction = Box<dyn Fn(reqwest::Url, String) -> anyhow::Result<()> + Send + Sync>;
 
 struct Desktop {
     /// Cómo se desinstala: "windows" (abre el desinstalador) o "macos" (a la Papelera).
     uninstall: Option<(&'static str, Action)>,
+    join: Option<JoinAction>,
 }
 
 static DESKTOP: OnceLock<Desktop> = OnceLock::new();
 
 /// Lo llama la app de escritorio al arrancar.
-pub fn register_desktop(uninstall: Option<(&'static str, Action)>) {
-    let _ = DESKTOP.set(Desktop { uninstall });
+pub fn register_desktop(uninstall: Option<(&'static str, Action)>, join: Option<JoinAction>) {
+    let _ = DESKTOP.set(Desktop { uninstall, join });
+}
+
+/// Abre en la app el enlace de invitación de otra persona (con el nombre con el que entra).
+pub fn join(link: &str, name: &str) -> anyhow::Result<()> {
+    let url = crate::join::invite_url(link)?;
+    let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+    let name = name.trim();
+    if name.is_empty() {
+        anyhow::bail!("Escribe el nombre con el que vas a entrar.");
+    }
+    match DESKTOP.get().and_then(|d| d.join.as_ref()) {
+        Some(run) => run(url, name.to_string()),
+        None => anyhow::bail!("Solo se puede entrar a un proyecto desde la app de escritorio."),
+    }
 }
 
 pub fn is_desktop() -> bool {
