@@ -276,3 +276,71 @@ export async function aiAsk(messages: ChatMsg[], signal?: AbortSignal): Promise<
 export async function joinInvite(url: string, name: string): Promise<void> {
   await check(await fetch("/api/app/join", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url, name }) }));
 }
+
+// ── Biblioteca de papers ──
+
+export interface TranslationState { state: "none" | "running" | "translated" | "error"; done: number; total: number; error: string | null }
+export interface Paper { id: string; title: string; topic: string; url: string | null; cite: string | null; added: number; translation: TranslationState }
+export interface PaperFields { title: string; topic: string; url: string; cite: string }
+export interface TranslatorStatus { installed: boolean; bytes: number; downloading: boolean; done: number; total: number; error: string | null }
+
+const lib = (id: string) => `/api/library/${encodeURIComponent(id)}`;
+
+export async function listPapers(): Promise<Paper[]> {
+  return (await check(await fetch("/api/library"))).json();
+}
+
+export async function getPaper(id: string): Promise<Paper> {
+  return (await check(await fetch(lib(id)))).json();
+}
+
+export async function addPaper(f: PaperFields, pdf: File): Promise<Paper> {
+  const body = new FormData();
+  body.append("title", f.title);
+  body.append("topic", f.topic);
+  body.append("url", f.url);
+  body.append("cite", f.cite);
+  body.append("pdf", pdf);
+  return (await check(await fetch("/api/library", { method: "POST", body }))).json();
+}
+
+export async function editPaper(id: string, f: PaperFields): Promise<Paper> {
+  return (await check(await fetch(lib(id), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(f) }))).json();
+}
+
+export async function deletePaper(id: string): Promise<void> {
+  await check(await fetch(lib(id), { method: "DELETE" }));
+}
+
+export const paperPdfUrl = (id: string, which: "original" | "traducido") => `${lib(id)}/${which}.pdf`;
+
+/** El PDF original o el traducido; `null` si no existe. */
+export async function fetchPaperPdf(id: string, which: "original" | "traducido"): Promise<ArrayBuffer | null> {
+  const r = await fetch(paperPdfUrl(id, which));
+  if (r.status === 404) return null;
+  return (await check(r)).arrayBuffer();
+}
+
+export async function putTranslatedPdf(id: string, pdf: Uint8Array): Promise<void> {
+  await check(await fetch(paperPdfUrl(id, "traducido"), { method: "PUT", headers: { "content-type": "application/pdf" }, body: pdf as BodyInit }));
+}
+
+export async function startTranslation(id: string, blocks: { id: string; text: string }[], restart: boolean): Promise<TranslationState> {
+  return (await check(await fetch(`${lib(id)}/translate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ blocks, restart }) }))).json();
+}
+
+export async function getTranslation(id: string): Promise<{ state: TranslationState; blocks: Record<string, string | null> }> {
+  return (await check(await fetch(`${lib(id)}/translation`))).json();
+}
+
+export async function savePaper(id: string, what: "original" | "traducido"): Promise<{ name: string; path: string }> {
+  return (await check(await fetch(`${lib(id)}/save?what=${what}`, { method: "POST" }))).json();
+}
+
+export async function translatorStatus(): Promise<TranslatorStatus> {
+  return (await check(await fetch("/api/translator"))).json();
+}
+
+export async function downloadTranslator(): Promise<TranslatorStatus> {
+  return (await check(await fetch("/api/translator/download", { method: "POST" }))).json();
+}

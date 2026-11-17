@@ -30,7 +30,7 @@ pub fn routes() -> Router<Shared> {
         .route("/assets/{*path}", get(asset))
 }
 
-async fn index(headers: HeaderMap) -> Response {
+pub(super) async fn index(headers: HeaderMap) -> Response {
     serve("index.html", &headers)
 }
 

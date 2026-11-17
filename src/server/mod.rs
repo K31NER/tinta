@@ -13,6 +13,7 @@
 //! puerto remoto.
 
 mod api;
+mod library_api;
 mod assets;
 
 use std::net::SocketAddr;
@@ -58,6 +59,12 @@ pub struct AppState {
     pub settings: crate::ai::Store,
     /// Dictado por voz (Whistle), cargado solo mientras se usa.
     pub voice: crate::voice::Voice,
+    /// Traductor de la biblioteca (modelo y proceso aparte).
+    pub translator: Arc<crate::translate::Translator>,
+    /// Cómo se traducen las frases (el traductor real, o uno falso en las pruebas).
+    pub translate_fn: RwLock<TranslateFn>,
+    /// Papers que se están traduciendo ahora (un trabajo por paper).
+    pub library_jobs: std::sync::Mutex<std::collections::HashSet<String>>,
     tunnel: tokio::sync::Mutex<Option<Tunnel>>,
     /// Dominio público del túnel (`xxx.trycloudflare.com`), si está abierto.
     public_host: RwLock<Option<String>>,
@@ -68,6 +75,8 @@ pub struct AppState {
 }
 
 pub type Shared = Arc<AppState>;
+/// Traduce frases (bloquea; se llama desde `spawn_blocking`).
+pub type TranslateFn = Arc<dyn Fn(&[String]) -> Result<Vec<String>> + Send + Sync>;
 
 pub fn build_state(cfg: Config) -> Result<Shared> {
     std::fs::create_dir_all(&cfg.dir)?;
@@ -75,6 +84,7 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
     let port = cfg.port;
     let settings_path = crate::ai::default_settings_path(&root);
     let voice_dir = settings_path.parent().map(|d| d.join("whistle")).unwrap_or_else(|| root.join(".tinta-whistle"));
+    let translator = crate::translate::Translator::new(settings_path.parent().map(|d| d.join("traductor")).unwrap_or_else(|| root.join(".tinta-traductor")));
     Ok(Arc::new(AppState {
         collab: Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check))),
         local_hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
@@ -83,6 +93,9 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
         invites: Invites::default(),
         settings: crate::ai::Store::new(settings_path),
         voice: crate::voice::Voice::new(voice_dir),
+        translator: translator.clone(),
+        translate_fn: RwLock::new(Arc::new(move |s: &[String]| translator.translate_blocking(s))),
+        library_jobs: std::sync::Mutex::new(Default::default()),
         tunnel: tokio::sync::Mutex::new(None),
         public_host: RwLock::new(None),
         remote_port: AtomicU16::new(0),
@@ -93,6 +106,11 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
 impl AppState {
     pub fn tunnel_url(&self) -> Option<String> {
         self.public_host.read().unwrap().as_ref().map(|h| format!("https://{h}"))
+    }
+
+    /// Cambia la función con la que se traducen las frases (las pruebas ponen una falsa).
+    pub fn set_translate_fn(&self, f: TranslateFn) {
+        *self.translate_fn.write().unwrap() = f;
     }
 
     /// Fija el dominio público aceptado por el listener remoto (lo usa el túnel; y
@@ -165,6 +183,8 @@ pub fn local_router(state: Shared) -> Router {
         Router::new()
             .merge(api::local_routes())
             .merge(api::project_routes())
+            // Biblioteca: solo en el listener local (nunca por el túnel).
+            .merge(library_api::routes())
             .merge(assets::routes())
             .layer(DefaultBodyLimit::max(state.cfg.max_upload_bytes))
             .layer(middleware::from_fn_with_state(state.clone(), local_guard))

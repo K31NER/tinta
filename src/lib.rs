@@ -7,6 +7,7 @@ pub mod deps;
 pub mod history;
 pub mod import;
 pub mod join;
+pub mod library;
 pub mod organize;
 pub mod paths;
 pub mod projects;
@@ -16,6 +17,7 @@ pub mod search;
 pub mod symbols;
 pub mod synctex;
 pub mod templates;
+pub mod translate;
 pub mod tunnel;
 pub mod voice;
 

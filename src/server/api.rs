@@ -17,7 +17,7 @@ use crate::compile::{self, CompileResult};
 use crate::paths::{self, PathError};
 use crate::projects;
 
-pub struct ApiError(StatusCode, String);
+pub struct ApiError(pub(super) StatusCode, pub(super) String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -48,7 +48,7 @@ impl From<std::io::Error> for ApiError {
     }
 }
 
-type ApiResult<T> = Result<T, ApiError>;
+pub(super) type ApiResult<T> = Result<T, ApiError>;
 
 /// Rutas solo para el usuario local (lista de proyectos, invitaciones, túnel).
 pub fn local_routes() -> Router<Shared> {
@@ -652,6 +652,12 @@ async fn save_to_downloads(State(st): State<Shared>, Path(name): Path<String>, Q
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "tipo de descarga desconocido".into())),
     };
     let stem = std::path::Path::new(&name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "documento".into());
+    save_in_downloads(stem, ext, data).await
+}
+
+/// Guarda `data` en Descargas como «stem.ext» (sin pisar nada) y lo muestra: abre
+/// el PDF o señala el archivo en el Explorador o el Finder.
+pub(super) async fn save_in_downloads(stem: String, ext: &'static str, data: Vec<u8>) -> ApiResult<Json<serde_json::Value>> {
     let path = tokio::task::spawn_blocking(move || -> anyhow::Result<std::path::PathBuf> {
         use anyhow::Context;
         let downloads = directories::UserDirs::new()

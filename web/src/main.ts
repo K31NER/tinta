@@ -9,7 +9,10 @@ window.addEventListener("storage", (e) => { if (e.key?.startsWith("tinta.")) app
 
 const app = document.getElementById("app")!;
 const m = location.pathname.match(/^\/p\/([^/]+)(\/vista)?\/?$/);
-if (m && m[2]) {
+const lib = location.pathname.match(/^\/biblioteca\/([^/]+)(\/traduccion)?\/?$/);
+if (lib) {
+  void import("./library/paper").then(({ renderPaper }) => renderPaper(app, decodeURIComponent(lib[1]), Boolean(lib[2])));
+} else if (m && m[2]) {
   void renderViewer(app, decodeURIComponent(m[1]));
 } else if (m) {
   void renderEditor(app, decodeURIComponent(m[1]));

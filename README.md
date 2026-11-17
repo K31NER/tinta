@@ -226,6 +226,19 @@ Para que recompilar sea rápido, Tinta usa dos atajos en su copia aislada (nunca
 En un documento de 4 páginas con una foto de 2,2 MB, recompilar bajó de unos 3,8 s a 0,9 s.
 
 
+### Biblioteca de papers
+
+En la portada, **Biblioteca** guarda los papers que te interesan, separados de tus proyectos:
+
+- **Añadir paper:** eliges o arrastras el PDF y escribes el título (si el PDF lo trae en sus datos, se rellena solo) y el tema. La URL y la cita son opcionales. Los temas salen como etiquetas para filtrar, y puedes buscar por título.
+- **Traducir al español:** traduce el paper en tu equipo, sin internet y sin que el texto salga de tu ordenador. La primera vez descarga el traductor (unos 370 MB, una sola vez) y comprueba su SHA-256. Un paper de 15 páginas tarda alrededor de 1,5 minutos. La traducción sigue aunque cierres la ventana y, si se corta, continúa donde se quedó.
+- **Lado a lado:** el original a la izquierda y la traducción a la derecha, con el desplazamiento sincronizado. También puedes ver solo uno de los dos. **Aparte** abre solo la traducción en otra ventana, para ponerla en otra pantalla.
+- La traducción se guarda como un segundo PDF, que puedes descargar desde el menú ⋯ junto con el original.
+
+**Qué no se traduce:** figuras, fórmulas, tablas de números y la bibliografía (desde «References») se quedan como en el original. Si al traducir una frase se pierde algún símbolo, número o referencia (`[27]`, `√dk`, `α = 0.6`…), esa frase se queda en inglés: es preferible a una traducción que cambie la fórmula.
+
+Los papers se guardan en la carpeta oculta `.biblioteca` dentro de tu carpeta de proyectos. Nada de la biblioteca se ve desde los enlaces de invitación.
+
 ### Apariencia
 
 En la portada, **Configuración → Apariencia**: tema (el del sistema, claro u oscuro), tamaño de la letra del código y *PDF en oscuro* (invierte los colores del PDF en pantalla cuando el tema es oscuro; el archivo no cambia). Se guarda en el navegador y se aplica al momento.
@@ -313,6 +326,7 @@ Lo que se ha hecho:
   - Entre leer y escribir un archivo hay una ventana mínima (milisegundos) en la que un cambio externo podría quedar fusionado en el siguiente ciclo en vez de en el actual. No se pierde texto, porque la fusión es a tres bandas, pero el orden puede variar.
   - Si borras en el disco un archivo que alguien tiene abierto, Tinta lo vuelve a crear con el contenido del editor la próxima vez que se escriba en él.
   - Para archivos muy grandes, el cálculo de diferencias tiene un tiempo máximo. Si se supera, el cambio se aplica por bloques más gruesos (correcto, pero menos fino al fusionar con lo que se esté escribiendo).
+- **Biblioteca:** la traducción es automática y puede equivocarse, sobre todo con nombres propios y títulos cortos. El texto traducido se escribe con Times (o Helvetica) en la caja del párrafo original y, si no cabe, con letra más pequeña: la negrita, la cursiva y la letra de las fórmulas en línea no se conservan. Las notas al pie con fórmulas pueden quedar desordenadas. Los PDF escaneados (sin texto seleccionable) no se pueden traducir.
 - **SyncTeX** usa la última compilación: si acabas de escribir y aún no ha recompilado, el salto puede desviarse unas líneas.
 
 ## Arquitectura (resumen)
@@ -320,11 +334,13 @@ Lo que se ha hecho:
 - **Backend:** Rust (`axum`, `tokio`).
   - Documentos colaborativos con CRDT `yrs`, a los que el navegador se conecta mediante el protocolo de `y-websocket`.
   - `notify` vigila el disco; los cambios externos se convierten en operaciones del CRDT con `similar`, con una fusión a tres bandas contra el último estado guardado.
-  - Tectonic y `cloudflared` se ejecutan como procesos hijos.
+  - Tectonic y `cloudflared` se ejecutan como procesos hijos; el dictado (Whistle) y el traductor de la biblioteca (ONNX Runtime con `ort`, cargado dinámicamente) corren en procesos aparte del propio ejecutable que solo viven mientras se usan.
 - **App de escritorio** (`desktop/`): Tauri 2. Arranca el mismo servidor dentro del proceso y lo muestra en una ventana con el WebView del sistema; la ventana solo puede navegar a `127.0.0.1` (los enlaces externos se abren en tu navegador) y no recibe ningún permiso de Tauri.
-- **Frontend:** TypeScript sin framework (CodeMirror 6, Yjs, `y-codemirror.next`, PDF.js; y, cargadas solo al usarlas, KaTeX, Mermaid, `read-excel-file` y `hyparquet`), empaquetado con esbuild e incrustado en el binario con `rust-embed`.
+- **Frontend:** TypeScript sin framework (CodeMirror 6, Yjs, `y-codemirror.next`, PDF.js; y, cargadas solo al usarlas, KaTeX, Mermaid, `read-excel-file`, `hyparquet` y `pdf-lib`), empaquetado con esbuild e incrustado en el binario con `rust-embed`.
 - **Pruebas:** `cargo test` cubre las rutas de la API, los tokens y sesiones de invitado, el *path traversal*, el filtro de LaTeX, la sincronización con el disco (escribir mientras el archivo cambia en el disco sin perder texto), la compilación y SyncTeX. Las pruebas que necesitan Tectonic se omiten si no está instalado.
 
 ## Licencia
 
 [MIT](LICENSE)
+
+El traductor de la biblioteca usa el modelo [opus-mt-tc-big-en-es](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-es) de Helsinki-NLP ([CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)), convertido a ONNX int8 con `tools/convert-translator.py`, y [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.23.2 de Microsoft (MIT). Los dos se descargan de [Keiner-dev/tinta-traductor-en-es](https://huggingface.co/Keiner-dev/tinta-traductor-en-es) junto con sus licencias.
