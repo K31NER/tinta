@@ -4,3 +4,4 @@
 desktop/gen/
 # Planes y notas de trabajo (locales)
 /docs/
+__pycache__/

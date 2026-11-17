@@ -311,6 +311,10 @@ fn main() {
     if let Some(code) = tinta::voice::run_worker_if_requested() {
         std::process::exit(code);
     }
+    // Proceso de traducción de la biblioteca: no abre ventana.
+    if let Some(code) = tinta::translate::run_worker_if_requested() {
+        std::process::exit(code);
+    }
     fix_path();
     let started = tauri::async_runtime::block_on(start_server());
 

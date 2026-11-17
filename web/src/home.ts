@@ -7,6 +7,7 @@ import { askConfirm, askJoin, askText, contextMenu, type MenuItem } from "./ui";
 import { openSettings } from "./settings";
 import { h } from "./dom";
 import { icons } from "./icons";
+import { libraryPane } from "./library/home";
 
 type Proj = { name: string; modified: number };
 type View = "grid" | "list";
@@ -168,7 +169,9 @@ export async function renderHome(root: HTMLElement): Promise<void> {
   // ── Estado ──
   let all: Proj[] = [];
   let org: Organize = { favorites: [], groups: [] };
-  let filter = recall("tinta.homeFilter") ?? "all"; // "all", "fav" o "g:<grupo>"
+  let filter = recall("tinta.homeFilter") ?? "all"; // "all", "fav", "lib" (biblioteca) o "g:<grupo>"
+  if (new URLSearchParams(location.search).has("biblioteca") || location.pathname.startsWith("/biblioteca")) filter = "lib";
+  const library = libraryPane(() => draw());
   let view: View = recall("tinta.homeView") === "list" ? "list" : "grid";
   let sort: Sort = recall("tinta.homeSort") === "name" ? "name" : "modified";
   const isFav = (n: string) => org.favorites.includes(n);
@@ -349,6 +352,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     mainNav.replaceChildren(
       navItem("all", "Todos los proyectos", all.length, icons.layers()),
       navItem("fav", "Favoritos", nFav, icons.star(true)),
+      navItem("lib", "Biblioteca", library.count(), icons.book()),
     );
     groupsNav.replaceChildren(...org.groups.map((g) => {
       const menu = (x: number, y: number) => contextMenu(x, y, [
@@ -367,8 +371,17 @@ export async function renderHome(root: HTMLElement): Promise<void> {
 
   // ── Contenido ──
   const draw = () => {
-    if (filter !== "all" && filter !== "fav" && !(filter.startsWith("g:") && group(filter.slice(2)))) filter = "all";
+    if (filter !== "all" && filter !== "fav" && filter !== "lib" && !(filter.startsWith("g:") && group(filter.slice(2)))) filter = "all";
     drawSide();
+    const inLib = filter === "lib";
+    for (const el of [viewSeg, joinBtnWrap, importBtn, newBtn, dropHint]) el.hidden = inLib;
+    library.addButton.hidden = !inLib;
+    search.setAttribute("aria-label", inLib ? "Buscar papers por título" : "Buscar proyectos");
+    if (inLib) {
+      title.textContent = "Biblioteca";
+      library.draw(content, search.value);
+      return;
+    }
     title.textContent = filter === "all" ? "Todos los proyectos" : filter === "fav" ? "Favoritos" : filter.slice(2);
     viewSeg.replaceChildren(
       h("button", { class: view === "list" ? "on" : "", title: "Lista", "aria-label": "Ver como lista", "aria-pressed": String(view === "list"), onclick: () => setView("list") }, icons.list()),
@@ -405,7 +418,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
   };
 
   const reload = async () => {
-    const [p, o] = await Promise.all([listProjects(), getOrganize().catch(() => org)]);
+    const [p, o] = await Promise.all([listProjects(), getOrganize().catch(() => org), library.reload().catch(() => {})]);
     org = o;
     all = [...p.projects];
     where.textContent = p.root.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
@@ -425,24 +438,30 @@ export async function renderHome(root: HTMLElement): Promise<void> {
       h("button", { class: "hs-item", title: "Tu nombre, el asistente de IA y la aplicación", onclick: () => void openSettings() }, icons.gear(), h("span", { class: "hs-item-label" }, "Configuración")),
     ),
   );
+  const importBtn = h("button", { class: "btn", title: "Importar un .tex (con sus imágenes) o un .zip de Overleaf", onclick: () => fileInput.click() }, icons.upload(), "Importar");
+  const newBtn = h("button", { class: "btn primary", onclick: () => void newProject() }, icons.plus(), "Nuevo");
+  const dropHint = h("p", { class: "drop-hint" }, "Arrastra aquí un .zip de Overleaf o un .tex para importarlo.");
+  // «Unirse» solo se ve en la app de escritorio; en la biblioteca, nunca.
+  const joinBtnWrap = h("span", { class: "contents" }, joinBtn);
   const main = h("main", { class: "hs-main" },
     h("header", { class: "hs-head" },
       title,
       h("span", { class: "spacer" }),
       h("label", { class: "hs-search" }, icons.search(), search),
       viewSeg,
-      joinBtn,
-      h("button", { class: "btn", title: "Importar un .tex (con sus imágenes) o un .zip de Overleaf", onclick: () => fileInput.click() }, icons.upload(), "Importar"),
-      h("button", { class: "btn primary", onclick: () => void newProject() }, icons.plus(), "Nuevo"),
+      joinBtnWrap,
+      importBtn,
+      newBtn,
+      library.addButton,
     ),
     err, fileInput,
     content,
-    h("p", { class: "drop-hint" }, "Arrastra aquí un .zip de Overleaf o un .tex para importarlo."),
+    dropHint,
   );
   // Arrastrar un .zip o .tex a la portada también importa.
-  main.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
+  main.addEventListener("dragover", (e) => { if (filter !== "lib" && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
   main.addEventListener("dragleave", (e) => { if (!main.contains(e.relatedTarget as Node)) main.classList.remove("drop"); });
-  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); void doImport([...(e.dataTransfer?.files ?? [])]); });
+  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); if (filter !== "lib") void doImport([...(e.dataTransfer?.files ?? [])]); });
   // «/» o Ctrl+K: buscar.
   document.addEventListener("keydown", (e) => {
     if ((e.key === "/" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) || (e.key === "k" && (e.ctrlKey || e.metaKey))) {
