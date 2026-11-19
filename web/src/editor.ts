@@ -9,7 +9,7 @@ import { lintGutter, setDiagnostics, type Diagnostic as LintDiagnostic } from "@
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
-  appInfo, compile, createFolder, deleteEntry, exportUrl, moveEntry, saveToDownloads, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView,
+  appInfo, compile, createFolder, deleteEntry, exportUrl, moveEntry, saveToDownloads, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView, trustFile,
   type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
@@ -36,6 +36,8 @@ import type { Sheet } from "./visual/sheet";
 const VISUAL_MARK = "% !TINTA modo=visual";
 
 const TEXT_EXT = /\.(tex|bib|sty|cls|txt|md|bbx|cbx|def|cfg)$/i;
+/** Archivos de apoyo que se pueden marcar de confianza (igual que `trust::TRUSTABLE_EXT` en el servidor). */
+const TRUSTABLE_EXT = /\.(cls|sty|bst|clo|cfg|def|bbx|cbx|lbx|dbx)$/i;
 const IMG_EXT = /\.(png|jpe?g|gif|pdf|eps|svg)$/i;
 const MMD_EXT = /\.mmd$/i;
 
@@ -649,6 +651,28 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
       title: "El asistente corrige los errores y advertencias en el código; luego se recompila solo",
       onclick: () => void autoRepair(diags, res.log),
     }, icons.sparkle(), errors ? "Autoreparar" : "Reparar advertencias") : null;
+    // Clases y estilos de revista (sn-jnl.cls, sn-nature.bst…) bloqueados por usar
+    // \csname o \catcode: el usuario local puede aceptarlos tal como están.
+    const blocked = role === "local"
+      ? [...new Set(all.filter((d) => d.message.startsWith("Seguridad:") && d.file && TRUSTABLE_EXT.test(d.file)).map((d) => d.file as string))]
+      : [];
+    const trustBtn = blocked.length ? h("button", {
+      class: "btn small",
+      title: "Compilar con estos archivos de clase o estilo tal como están ahora. Si cambian (por ejemplo, porque un invitado los edita), se vuelven a revisar.",
+      onclick: async () => {
+        const ok = await askConfirm("Confiar en archivos de plantilla",
+          `${blocked.join(", ")} usa${blocked.length === 1 ? "" : "n"} comandos que Tinta bloquea por seguridad (\\csname, \\catcode…). ` +
+          "Es normal en las plantillas oficiales de revistas. Confía solo si el archivo viene de una fuente fiable (la revista, CTAN, Overleaf). " +
+          "Si su contenido cambia, se volverá a revisar.", "Confiar y compilar");
+        if (!ok) return;
+        try {
+          for (const f of blocked) await trustFile(project, f);
+          await compileNow();
+        } catch (e) {
+          setStatus((e as Error).message, "err");
+        }
+      },
+    }, `Confiar en ${blocked.length === 1 ? blocked[0] : `${blocked.length} archivos`}`) : null;
     const toggle = warnings > 0 ? h("button", {
       class: "link-btn",
       onclick: () => {
@@ -662,7 +686,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
         errors ? h("span", { class: "pcount err", title: `${errors} error(es)` }, String(errors)) : null,
         warnings ? h("span", { class: "pcount warn", title: `${warnings} advertencia(s)${hideWarnings ? " (ocultas)" : ""}` }, String(warnings)) : null),
       res.log ? tab("log", "Registro") : null,
-      h("span", { class: "spacer" }), fixBtn, toggle,
+      h("span", { class: "spacer" }), trustBtn, fixBtn, toggle,
       h("button", {
         class: "icon-btn pfold", title: probOpen ? "Plegar el panel" : "Desplegar el panel", "aria-label": probOpen ? "Plegar el panel" : "Desplegar el panel",
         onclick: () => { probOpen = !probOpen; remember("tinta.problemsOpen", probOpen ? null : "0"); redraw(); },

@@ -55,6 +55,13 @@ export async function compile(name: string): Promise<CompileResult> {
   return (await check(await fetch(`${p(name)}/compile`, { method: "POST" }))).json();
 }
 
+/** Marca una clase o estilo (.cls, .sty, .bst…) como de confianza mientras no cambie (solo local). */
+export async function trustFile(name: string, path: string): Promise<void> {
+  await check(await fetch(`${p(name)}/trust`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }),
+  }));
+}
+
 export async function fetchPdf(name: string): Promise<ArrayBuffer | null> {
   const res = await fetch(`${p(name)}/pdf`);
   if (res.status === 404) return null;

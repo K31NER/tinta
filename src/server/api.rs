@@ -66,6 +66,7 @@ pub fn local_routes() -> Router<Shared> {
         .route("/api/projects/{name}/thumb", get(get_thumb).put(put_thumb))
         .route("/api/projects/{name}/history", get(history_list))
         .route("/api/projects/{name}/history/version", get(history_version))
+        .route("/api/projects/{name}/trust", post(trust_file))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/ai/models", get(ai_models))
         .route("/api/ai/chat", post(ai_chat))
@@ -519,6 +520,27 @@ async fn write_file(
         f.flush().await?;
     }
     Ok(Json(json!({ "ok": true, "path": q.path, "size": body.len() })))
+}
+
+#[derive(Deserialize)]
+struct TrustBody {
+    path: String,
+}
+
+/// Marca una clase o estilo del proyecto como de confianza (solo el usuario local):
+/// la validación de seguridad no lo analiza mientras su contenido no cambie.
+async fn trust_file(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    Json(body): Json<TrustBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
+    paths::validate_rel_path(&body.path)?;
+    let rel = body.path.clone();
+    tokio::task::spawn_blocking(move || compile::trust::trust(&dir, &rel))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn compile_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<CompileResult>> {

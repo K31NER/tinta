@@ -87,8 +87,12 @@ static RE_DOTDOT: LazyLock<Regex> =
 static RE_ABS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?m)(?:^|[{\[\s,="(])(?:/[\w.~-]|~/|[A-Za-z]:[/\\])"#).unwrap());
 
+/// Número de línea de un byte. Acepta finales LF, CRLF y CR solo (algunas clases
+/// de editoriales, como `sn-jnl.cls`, usan CR de Mac antiguo).
 fn line_of(text: &str, byte: usize) -> usize {
-    text[..byte.min(text.len())].bytes().filter(|&b| b == b'\n').count() + 1
+    let b = text[..byte.min(text.len())].as_bytes();
+    let cr_alone = b.iter().enumerate().filter(|&(i, &c)| c == b'\r' && b.get(i + 1) != Some(&b'\n')).count();
+    b.iter().filter(|&&c| c == b'\n').count() + cr_alone + 1
 }
 
 /// Valida una ruta literal de un argumento. Devuelve el motivo si no es válida.

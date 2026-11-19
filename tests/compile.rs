@@ -61,6 +61,36 @@ async fn blocks_reading_outside_project() {
     assert!(!dir.join(".tinta/build/main.pdf").exists());
 }
 
+/// Una clase de revista con `\csname` (como `sn-jnl.cls`, con finales CR) se
+/// bloquea; tras marcarla de confianza compila; si cambia, se bloquea otra vez.
+#[tokio::test]
+async fn trusted_class_skips_check_until_it_changes() {
+    if !have_tectonic() {
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let root = paths::canonical(t.path()).unwrap();
+    let dir = projects::create(&root, "revista").unwrap();
+    let cls = "\\NeedsTeXFormat{LaTeX2e}\r\\ProvidesClass{revista}\r\\LoadClass{article}\r\\expandafter\\def\\csname revista@ok\\endcsname{1}\r";
+    std::fs::write(dir.join("revista.cls"), cls).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\documentclass{revista}\n\\begin{document}\nHola\n\\end{document}\n").unwrap();
+    let c = Compiler::new(Duration::from_secs(180), true);
+
+    let r = c.compile(&dir).await;
+    assert!(!r.ok);
+    // Línea 4: los finales CR solos también cuentan como salto de línea.
+    assert!(r.diagnostics.iter().any(|d| d.file.as_deref() == Some("revista.cls") && d.line == Some(4)), "{r:#?}");
+
+    tinta::compile::trust::trust(&dir, "revista.cls").unwrap();
+    let r = c.compile(&dir).await;
+    assert!(r.ok, "{r:#?}");
+
+    std::fs::write(dir.join("revista.cls"), format!("{cls}\\csname revista@otro\\endcsname\r")).unwrap();
+    let r = c.compile(&dir).await;
+    assert!(!r.ok);
+    assert!(r.diagnostics.iter().any(|d| d.message.starts_with("Seguridad")), "{r:#?}");
+}
+
 #[test]
 fn tex_log_warnings() {
     let log = r"(./main.tex

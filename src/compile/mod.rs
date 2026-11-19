@@ -4,6 +4,7 @@ pub mod logparse;
 pub mod pngpdf;
 pub mod sandbox;
 pub mod texcheck;
+pub mod trust;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -184,11 +185,17 @@ impl Compiler {
                 let sb = sandbox.clone();
                 let files = synced.files.clone();
                 let checked = self.checked.clone();
+                let proj = project.to_path_buf();
                 let violations = tokio::task::spawn_blocking(move || {
+                    let trusted = trust::load(&proj);
                     let mut v = Vec::new();
                     for f in files.iter().filter(|f| !texcheck::is_binary_ext(f)) {
                         let path = sb.join(f);
                         let Ok(bytes) = std::fs::read(&path) else { continue };
+                        // Clase o estilo que el usuario local aceptó con este mismo contenido.
+                        if trust::is_trusted(&trusted, f, &bytes) {
+                            continue;
+                        }
                         let hash = crate::collab::room::content_hash(&bytes);
                         let hit = checked.lock().unwrap().get(&path).filter(|(h, _)| *h == hash).map(|(_, found)| found.clone());
                         let found = hit.unwrap_or_else(|| {
