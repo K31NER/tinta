@@ -4,13 +4,12 @@
 //! Los errores nunca incluyen la URL ni las claves.
 
 use std::fmt;
-use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use regex::Regex;
 
 use super::backend::{Backend, BoxFut};
-use super::util::{amz_date, check_url, hex, hmac_sha256, sha256_hex};
+use super::util::{amz_date, check_url, hex, hmac_sha256, sha256_hex, unescape_xml};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct S3Config {
@@ -178,31 +177,6 @@ fn xml_tag(xml: &str, tag: &str) -> Option<String> {
     Some(t.chars().take(300).collect())
 }
 
-/// Deshace las entidades XML (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` y numéricas).
-fn unescape_xml(s: &str) -> String {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);").unwrap());
-    re.replace_all(s, |c: &regex::Captures| {
-        let e = &c[1];
-        let r = match e {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => {
-                let n = match e.strip_prefix("#x") {
-                    Some(h) => u32::from_str_radix(h, 16).ok(),
-                    None => e[1..].parse().ok(),
-                };
-                n.and_then(char::from_u32)
-            }
-        };
-        r.map(String::from).unwrap_or_else(|| c[0].to_string())
-    })
-    .into_owned()
-}
-
 impl Backend for S3Backend {
     fn put<'a>(&'a self, key: &'a str, data: Vec<u8>) -> BoxFut<'a, ()> {
         Box::pin(async move {
@@ -360,11 +334,6 @@ mod tests {
     fn debug_no_muestra_el_secreto() {
         let d = format!("{:?}", cfg_aws());
         assert!(!d.contains("wJalr") && d.contains("***"));
-    }
-
-    #[test]
-    fn unescape_xml_cubre_las_entidades() {
-        assert_eq!(unescape_xml("a&amp;b &lt;x&gt; &quot;&apos; &#65;&#x42; &amp;amp;"), "a&b <x> \"' AB &amp;");
     }
 
     #[test]

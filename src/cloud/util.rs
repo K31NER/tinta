@@ -1,7 +1,9 @@
 //! Utilidades del respaldo: HMAC-SHA256, hex, fecha UTC y validación de URL.
 
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use regex::Regex;
 use sha2::{Digest, Sha256};
 
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
@@ -59,6 +61,31 @@ pub fn check_url(url: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Deshace las entidades XML (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` y numéricas).
+pub fn unescape_xml(s: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);").unwrap());
+    re.replace_all(s, |c: &regex::Captures| {
+        let e = &c[1];
+        let r = match e {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => {
+                let n = match e.strip_prefix("#x") {
+                    Some(h) => u32::from_str_radix(h, 16).ok(),
+                    None => e[1..].parse().ok(),
+                };
+                n.and_then(char::from_u32)
+            }
+        };
+        r.map(String::from).unwrap_or_else(|| c[0].to_string())
+    })
+    .into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +131,10 @@ mod tests {
         assert!(check_url("http://127.0.0.1.evil.com").is_err());
         assert!(check_url("ftp://x").is_err());
         assert!(check_url("no es url").is_err());
+    }
+
+    #[test]
+    fn unescape_xml_cubre_las_entidades() {
+        assert_eq!(unescape_xml("a&amp;b &lt;x&gt; &quot;&apos; &#65;&#x42; &amp;amp;"), "a&b <x> \"' AB &amp;");
     }
 }
