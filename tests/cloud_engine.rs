@@ -450,13 +450,11 @@ async fn borrado_con_cambios_sin_subir_se_conserva() {
     let t = destino(&b);
     let (pc, cel) = pc_y_cel(&b).await;
     mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
-    cel.escribir("main.tex", "cambio
-");
+    cel.escribir("main.tex", "cambio\n");
     let n = b.keys().len();
     let esperado = Outcome::DeletedElsewhere { moved_to_trash: false, by: "PC".into() };
     assert_eq!(cel.sync(&t).await, esperado);
-    assert_eq!(cel.leer("main.tex"), "cambio
-");
+    assert_eq!(cel.leer("main.tex"), "cambio\n");
     assert!(format::load_state(&cel.dir()).unwrap().unsynced_after_delete);
     assert_eq!(cel.sync(&t).await, esperado);
     assert_eq!(b.keys().len(), n, "no se sube nada a ese id");
@@ -476,8 +474,7 @@ async fn borrado_con_principal_caido_no_sube_al_secundario() {
     let t = destino(&b);
     let (pc, cel) = pc_y_cel(&b).await;
     mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
-    cel.escribir("main.tex", "cambio
-");
+    cel.escribir("main.tex", "cambio\n");
     cel.sync(&t).await;
     assert!(format::load_state(&cel.dir()).unwrap().unsynced_after_delete);
     let b2 = MemBackend::new();
@@ -497,8 +494,7 @@ async fn resolver_con_borrado_pendiente_no_sube() {
     let t = destino(&b);
     let (pc, cel) = pc_y_cel(&b).await;
     mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
-    cel.escribir("main.tex", "cambio
-");
+    cel.escribir("main.tex", "cambio\n");
     cel.sync(&t).await;
     let n = b.keys().len();
     let o = resolve(&cel.dir(), "tesis", &cel.ctx(&t), &[], &[]).await.unwrap();
@@ -526,12 +522,10 @@ async fn borrado_con_local_igual_al_ultimo_commit_va_a_la_papelera() {
     let (pc, cel) = pc_y_cel(&b).await;
     // El PC sube un cambio y borra; el celular sigue en la versión vieja (su base), pero
     // su estado local es justo el `last_commit` de la marca.
-    pc.escribir("main.tex", "nuevo
-");
+    pc.escribir("main.tex", "nuevo\n");
     pc.sync(&t).await;
     mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
-    cel.escribir("main.tex", "nuevo
-");
+    cel.escribir("main.tex", "nuevo\n");
     assert_eq!(
         cel.sync(&t).await,
         Outcome::DeletedElsewhere { moved_to_trash: true, by: "PC".into() }
