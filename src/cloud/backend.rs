@@ -1,7 +1,7 @@
 //! Abstracción del almacenamiento remoto (S3, WebDAV) y un backend en memoria para pruebas.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Futuro con caja que devuelve `anyhow::Result<T>` (permite usar `dyn Backend`).
@@ -25,6 +25,7 @@ pub trait Backend: Send + Sync {
 pub struct MemBackend {
     datos: Mutex<BTreeMap<String, Vec<u8>>>,
     fallos_put: AtomicUsize,
+    fallar_lecturas: AtomicBool,
 }
 
 impl MemBackend {
@@ -35,6 +36,18 @@ impl MemBackend {
     /// Hace fallar las próximas `n` llamadas a `put`.
     pub fn fail_next_puts(&self, n: usize) {
         self.fallos_put.store(n, Ordering::SeqCst);
+    }
+
+    /// Hace fallar `get`, `exists` y `list` mientras esté activo (destino caído).
+    pub fn fail_reads(&self, on: bool) {
+        self.fallar_lecturas.store(on, Ordering::SeqCst);
+    }
+
+    fn leer(&self) -> anyhow::Result<()> {
+        if self.fallar_lecturas.load(Ordering::SeqCst) {
+            anyhow::bail!("fallo simulado al leer");
+        }
+        Ok(())
     }
 
     pub fn keys(&self) -> Vec<String> {
@@ -57,15 +70,22 @@ impl Backend for MemBackend {
     }
 
     fn get<'a>(&'a self, key: &'a str) -> BoxFut<'a, Option<Vec<u8>>> {
-        Box::pin(async move { Ok(self.datos.lock().unwrap().get(key).cloned()) })
+        Box::pin(async move {
+            self.leer()?;
+            Ok(self.datos.lock().unwrap().get(key).cloned())
+        })
     }
 
     fn exists<'a>(&'a self, key: &'a str) -> BoxFut<'a, bool> {
-        Box::pin(async move { Ok(self.datos.lock().unwrap().contains_key(key)) })
+        Box::pin(async move {
+            self.leer()?;
+            Ok(self.datos.lock().unwrap().contains_key(key))
+        })
     }
 
     fn list<'a>(&'a self, prefix: &'a str) -> BoxFut<'a, Vec<String>> {
         Box::pin(async move {
+            self.leer()?;
             Ok(self
                 .datos
                 .lock()

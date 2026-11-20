@@ -111,6 +111,9 @@ fn diff_count(a: &BTreeMap<String, FileRef>, b: &BTreeMap<String, FileRef>) -> u
 
 /// Respalda (y, si `ctx.sync`, sincroniza) un proyecto. Nunca entra en pánico ni devuelve
 /// `Err`: los fallos van en `outcome` y en `target_errors`.
+///
+/// Quien llama (Task 9) debe serializar los trabajos de un mismo proyecto (sync, resolve,
+/// download) y no ejecutar `gc` a la vez que una sincronización de ese destino.
 pub async fn sync_project(dir: &Path, name: &str, ctx: &Ctx<'_>) -> SyncReport {
     let mut rep = SyncReport { outcome: Outcome::UpToDate, skipped: Vec::new(), target_errors: Vec::new() };
     rep.outcome = match run(dir, name, ctx, None, &mut rep).await {
@@ -139,6 +142,8 @@ pub async fn conflicts(dir: &Path, ctx: &Ctx<'_>) -> Result<(Vec<FileConflict>, 
 
 /// Aplica las decisiones del usuario, escribe el resultado y sube el commit de unión. Si los
 /// conflictos actuales no son los que vio el usuario (`seen`), no hace nada y falla.
+///
+/// Se serializa con el resto de trabajos del proyecto (ver `sync_project`).
 pub async fn resolve(dir: &Path, name: &str, ctx: &Ctx<'_>, res: &[Resolution], seen: &[FileConflict]) -> Result<Outcome> {
     let mut rep = SyncReport { outcome: Outcome::UpToDate, skipped: Vec::new(), target_errors: Vec::new() };
     run(dir, name, ctx, Some((res, seen)), &mut rep).await
@@ -172,17 +177,26 @@ async fn run(
     let pid = state.project_id.clone();
     let mut remote = Remote::new(primary.backend.as_ref());
 
-    if let Some(d) = remote.deleted(&pid).await? {
-        // Task 8 completa este caso; de momento no se toca nada y no se sube nada.
-        return Ok(Outcome::DeletedElsewhere { moved_to_trash: false, by: d.device_name });
-    }
-
-    // Unión con la nube. Con un conflicto pendiente se recalcula aunque no se sincronice:
-    // mientras siga, el proyecto no sube nada.
+    // Lectura del principal: marca de borrado y, si toca unir, sus commits. Con un conflicto
+    // pendiente se recalcula aunque no se sincronice: mientras siga, el proyecto no sube nada.
     let unir = ctx.sync || resolution.is_some() || state.conflict;
-    let mut commits = Vec::new();
-    let folded = if unir {
-        commits = remote.commits(&pid).await?;
+    let leido: Result<(Option<Deleted>, Vec<Commit>)> = async {
+        let marca = remote.deleted(&pid).await?;
+        let commits = if unir && marca.is_none() { remote.commits(&pid).await? } else { Vec::new() };
+        Ok((marca, commits))
+    }
+    .await;
+    let (commits, principal_caido) = match leido {
+        // Task 8 completa este caso; de momento no se toca nada y no se sube nada.
+        Ok((Some(d), _)) => return Ok(Outcome::DeletedElsewhere { moved_to_trash: false, by: d.device_name }),
+        Ok((None, c)) => (c, None),
+        // Sin poder leer el principal no se une ni se escribe nada, pero los secundarios
+        // reciben el estado local (salvo con un conflicto pendiente o al resolver).
+        Err(e) if state.conflict || resolution.is_some() => return Err(e),
+        Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+    };
+
+    let folded = if unir && principal_caido.is_none() {
         let base = base_commit(&state, ctx).map(str::to_string);
         let base = base.as_deref();
         let actual = fold::fold(&dir, &mut remote, &commits, base, &state.base_files, local.clone(), None).await?;
@@ -219,11 +233,21 @@ async fn run(
     let mut primary_up = None;
     let mut otros_up = 0;
     let mut primary_advanced = false;
+    if let Some(m) = &principal_caido {
+        tracing::warn!("Respaldo en la nube de «{name}»: no se pudo leer el destino principal: {m}");
+        primary_error = Some(m.clone());
+        rep.target_errors.push((primary.id.clone(), m.clone()));
+    }
     for (i, t) in ctx.targets.iter().enumerate() {
+        if i == 0 && principal_caido.is_some() {
+            continue;
+        }
         let plan = if i == 0 && unir {
             Ok(plan_from_heads(&commits, &folded.merged, &files))
-        } else {
+        } else if i == 0 {
             plan_from_base(t, &pid, state.bases.get(&t.id), &files).await
+        } else {
+            secondary_plan(t, &pid, state.bases.get(&t.id), &files).await
         };
         let r = match plan {
             Ok(Plan::Nothing) => Ok(None),
@@ -231,9 +255,9 @@ async fn run(
                 state.bases.insert(t.id.clone(), id);
                 Ok(None)
             }
-            Ok(Plan::Upload { parents, parent_time, prev, known }) => {
+            Ok(Plan::Upload { parents, parent_time, prev }) => {
                 let nuevo = NewCommit { project: &pid, name, device: &device, device_name: ctx.device_name, parents, parent_time };
-                let c = upload(t, &dir, nuevo, &known, &files).await;
+                let c = upload(t, &dir, nuevo, &files).await;
                 c.map(|id| {
                     state.bases.insert(t.id.clone(), id);
                     Some(diff_count(&files, &prev))
@@ -345,8 +369,8 @@ enum Plan {
     Nothing,
     /// La única cabeza ya es este estado: se toma como base sin subir nada.
     Adopt(String),
-    /// `prev`: archivos del primer padre (para contar cambios); `known`: objetos que ya están.
-    Upload { parents: Vec<String>, parent_time: u64, prev: BTreeMap<String, FileRef>, known: HashSet<String> },
+    /// `prev`: archivos del primer padre (para contar cambios).
+    Upload { parents: Vec<String>, parent_time: u64, prev: BTreeMap<String, FileRef> },
 }
 
 /// Principal sincronizado: los padres son las cabezas unidas.
@@ -361,8 +385,15 @@ fn plan_from_heads(commits: &[Commit], merged: &[String], files: &BTreeMap<Strin
         parents: padres.iter().map(|c| c.id.clone()).collect(),
         parent_time: padres.iter().map(|c| c.time).max().unwrap_or(0),
         prev: padres.first().map(|c| c.files.clone()).unwrap_or_default(),
-        known: padres.iter().flat_map(|c| c.files.values().map(|r| r.sha256.clone())).collect(),
     }
+}
+
+/// Destino secundario: como `plan_from_base`, pero antes mira su propia marca de borrado.
+async fn secondary_plan(t: &Target, project: &str, base: Option<&String>, files: &BTreeMap<String, FileRef>) -> Result<Plan> {
+    if t.backend.get(&format::deleted_key(project)).await?.is_some() {
+        bail!("El proyecto está marcado como borrado en este destino; no se sube");
+    }
+    plan_from_base(t, project, base, files).await
 }
 
 /// Sin sincronizar (o destino secundario): el padre es la base de ese destino.
@@ -382,12 +413,11 @@ async fn plan_from_base(t: &Target, project: &str, base: Option<&String>, files:
     Ok(match anterior {
         Some(c) if &c.files == files => Plan::Nothing,
         Some(c) => Plan::Upload {
-            known: c.files.values().map(|r| r.sha256.clone()).collect(),
             parents: vec![c.id],
             parent_time: c.time,
             prev: c.files,
         },
-        None => Plan::Upload { parents: Vec::new(), parent_time: 0, prev: BTreeMap::new(), known: HashSet::new() },
+        None => Plan::Upload { parents: Vec::new(), parent_time: 0, prev: BTreeMap::new() },
     })
 }
 
@@ -400,12 +430,14 @@ struct NewCommit<'a> {
     parent_time: u64,
 }
 
-/// Sube los objetos que falten y después el commit. Devuelve el id del commit.
-async fn upload(t: &Target, dir: &Path, c: NewCommit<'_>, known: &HashSet<String>, files: &BTreeMap<String, FileRef>) -> Result<String> {
+/// Sube los objetos que falten y después el commit. Devuelve el id del commit. Comprueba
+/// todos los objetos que referencia el commit (no da por hecho que estén los del padre): si
+/// alguno desapareció de la nube, se vuelve a subir.
+async fn upload(t: &Target, dir: &Path, c: NewCommit<'_>, files: &BTreeMap<String, FileRef>) -> Result<String> {
     let b = t.backend.as_ref();
     let mut subidos = HashSet::new();
     for (p, r) in files {
-        if known.contains(&r.sha256) || !subidos.insert(r.sha256.clone()) {
+        if !subidos.insert(r.sha256.clone()) {
             continue;
         }
         let key = format::object_key(&r.sha256);
@@ -477,6 +509,8 @@ pub async fn list_remote(ctx: &Ctx<'_>) -> Result<Vec<RemoteProject>> {
 
 /// Descarga un proyecto de la nube en `root` (« (2)», « (3)»… si el nombre ya existe) y lo
 /// deja sincronizado. Devuelve el nombre de la carpeta.
+///
+/// Quien llama (Task 9) serializa los trabajos por proyecto, como en `sync_project`.
 pub async fn download(root: &Path, project_id: &str, ctx: &Ctx<'_>) -> Result<String> {
     let proyectos = list_remote(ctx).await?;
     let p = proyectos.iter().find(|p| p.id == project_id).context("Ese proyecto no está en la nube")?;
@@ -484,20 +518,30 @@ pub async fn download(root: &Path, project_id: &str, ctx: &Ctx<'_>) -> Result<St
         bail!("Ese proyecto se borró de la nube");
     }
     let base = if paths::validate_project_name(&p.name).is_ok() { p.name.clone() } else { "Proyecto".to_string() };
-    let mut nombre = base.clone();
-    let mut n = 2;
-    while root.join(&nombre).exists() || paths::validate_project_name(&nombre).is_err() {
-        nombre = format!("{} ({n})", base.chars().take(56).collect::<String>());
+    // `create_dir` (no `create_dir_all`): la carpeta es de esta llamada o se prueba otro nombre.
+    let mut n = 1;
+    let (nombre, dir) = loop {
+        let nombre = if n == 1 { base.clone() } else { format!("{} ({n})", base.chars().take(56).collect::<String>()) };
         n += 1;
-    }
-    let dir = root.join(&nombre);
-    std::fs::create_dir_all(&dir)?;
+        if paths::validate_project_name(&nombre).is_err() {
+            continue;
+        }
+        let dir = root.join(&nombre);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break (nombre, dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).context("No se pudo crear la carpeta del proyecto"),
+        }
+    };
     let state = LocalState { project_id: project_id.to_string(), ..Default::default() };
-    format::save_state(&dir, &state)?;
+    if let Err(e) = format::save_state(&dir, &state) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
+    }
     let ctx_sync = Ctx { targets: ctx.targets, sync: true, device: ctx.device, device_name: ctx.device_name };
     let rep = sync_project(&dir, &nombre, &ctx_sync).await;
     if let Outcome::Error { message } = rep.outcome {
-        // La carpeta es nueva: solo contiene lo que se acaba de bajar.
+        // La carpeta la creó esta llamada: solo contiene lo que se acaba de bajar.
         let _ = std::fs::remove_dir_all(&dir);
         bail!(message);
     }
@@ -527,9 +571,13 @@ pub async fn mark_deleted(dir: &Path, ctx: &Ctx<'_>) -> Result<()> {
 }
 
 /// Limpieza de un proyecto en un destino: borra los commits que no se conservan (ver
-/// `format::to_keep`) y los objetos que ya no referencia ningún commit de ningún proyecto.
-/// Si algo no se puede leer, no borra nada.
-pub async fn gc(project_id: &str, target: &Target) -> Result<()> {
+/// `format::to_keep`; `protected` = bases registradas de los destinos) y, de los objetos que
+/// referenciaban, los que ya no usa ningún commit conservado ni de otro proyecto. Nunca borra
+/// un objeto que no referenciaba un commit borrado (p. ej. de una subida en curso); los
+/// huérfanos de subidas fallidas se quedan. Si algo no se puede leer, no borra nada.
+///
+/// Quien llama (Task 9) no debe ejecutarla a la vez que una sincronización de ese destino.
+pub async fn gc(project_id: &str, target: &Target, protected: &[String]) -> Result<()> {
     let b = target.backend.as_ref();
     let prefijo = format!("{PREFIX}proyectos/");
     let mut por_proyecto: HashMap<String, Vec<Commit>> = HashMap::new();
@@ -541,23 +589,18 @@ pub async fn gc(project_id: &str, target: &Target) -> Result<()> {
         por_proyecto.entry(pid.to_string()).or_default().push(c);
     }
     let mios = por_proyecto.remove(project_id).unwrap_or_default();
-    let keep = format::to_keep(&mios, 20, &[]);
-    let mut usados: HashSet<String> = por_proyecto.values().flatten().flat_map(|c| c.files.values().map(|r| r.sha256.clone())).collect();
-    for c in &mios {
-        if keep.contains(&c.id) {
-            usados.extend(c.files.values().map(|r| r.sha256.clone()));
-        }
-    }
-    for c in mios.iter().filter(|c| !keep.contains(&c.id)) {
+    let keep = format::to_keep(&mios, 20, protected);
+    let (conservados, borrados): (Vec<&Commit>, Vec<&Commit>) = mios.iter().partition(|c| keep.contains(&c.id));
+    let shas = |cs: &mut dyn Iterator<Item = &Commit>| -> HashSet<String> {
+        cs.flat_map(|c| c.files.values().map(|r| r.sha256.clone())).collect()
+    };
+    let usados = shas(&mut conservados.iter().copied().chain(por_proyecto.values().flatten()));
+    let candidatos = shas(&mut borrados.iter().copied());
+    for c in &borrados {
         b.delete(&format::commit_key(project_id, &c.id)).await?;
     }
-    let objetos = format!("{PREFIX}objetos/");
-    for k in b.list(&objetos).await? {
-        if let Some(sha) = k.strip_prefix(&objetos)
-            && !usados.contains(sha)
-        {
-            b.delete(&k).await?;
-        }
+    for sha in candidatos.difference(&usados) {
+        b.delete(&format::object_key(sha)).await?;
     }
     Ok(())
 }

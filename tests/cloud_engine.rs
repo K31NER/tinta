@@ -474,7 +474,7 @@ async fn limpieza_conserva_lo_que_usan_otros_proyectos() {
     otro.sync(&t).await;
     let pid = pc.pid();
     assert_eq!(commits(&b, &pid).await.len(), 25);
-    tinta::cloud::engine::gc(&pid, &t[0]).await.unwrap();
+    tinta::cloud::engine::gc(&pid, &t[0], &[]).await.unwrap();
     let cs = commits(&b, &pid).await;
     assert_eq!(cs.len(), 20);
     assert_eq!(format::heads(&cs).len(), 1);
@@ -487,4 +487,122 @@ async fn limpieza_conserva_lo_que_usan_otros_proyectos() {
     let lista = tinta::cloud::engine::list_remote(&pc.ctx(&t)).await.unwrap();
     assert_eq!(lista.len(), 2);
     assert!(lista.iter().all(|p| p.name == "tesis" && !p.deleted));
+}
+
+#[tokio::test]
+async fn principal_caido_no_impide_respaldar_en_el_secundario() {
+    let b1 = MemBackend::new();
+    let b2 = MemBackend::new();
+    let t = vec![
+        Target { id: "principal".into(), backend: b1.clone() },
+        Target { id: "copia".into(), backend: b2.clone() },
+    ];
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    b1.fail_reads(true);
+    let r = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
+    assert!(matches!(r.outcome, Outcome::Error { .. }), "{:?}", r.outcome);
+    assert_eq!(r.target_errors.len(), 1);
+    assert_eq!(r.target_errors[0].0, "principal");
+    assert!(b1.keys().is_empty());
+    assert_eq!(b2.keys().len(), 2, "objeto + commit en la copia");
+    let estado = format::load_state(&pc.dir()).unwrap();
+    assert!(estado.bases.contains_key("copia") && !estado.bases.contains_key("principal"));
+    assert_eq!(pc.leer("main.tex"), DIEZ);
+
+    // Con marca de borrado en la copia, a la copia no se sube.
+    let marca = format::Deleted { time: 1, device: "cel".into(), device_name: "Celular".into(), last_commit: None };
+    b2.put(&format::deleted_key(&pc.pid()), serde_json::to_vec(&marca).unwrap()).await.unwrap();
+    pc.escribir("main.tex", "cambio\n");
+    let n = b2.keys().len();
+    let r = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
+    assert!(matches!(r.outcome, Outcome::Error { .. }));
+    assert_eq!(b2.keys().len(), n);
+    assert!(r.target_errors.iter().any(|(id, _)| id == "copia"));
+
+    // Al volver el principal, recibe todo.
+    b1.fail_reads(false);
+    let r = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
+    assert!(matches!(r.outcome, Outcome::Uploaded { .. }), "{:?}", r.outcome);
+    assert_eq!(b1.keys().len(), 2);
+}
+
+#[tokio::test]
+async fn principal_caido_con_conflicto_pendiente_no_sube_nada() {
+    let b = MemBackend::new();
+    let b2 = MemBackend::new();
+    let (pc, cel) = pc_y_cel(&b).await;
+    let t1 = destino(&b);
+    pc.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS en pc"));
+    pc.sync(&t1).await;
+    cel.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS en cel"));
+    assert!(matches!(cel.sync(&t1).await, Outcome::Conflict { .. }));
+    let t = vec![
+        Target { id: "principal".into(), backend: b.clone() },
+        Target { id: "copia".into(), backend: b2.clone() },
+    ];
+    b.fail_reads(true);
+    let r = sync_project(&cel.dir(), "tesis", &cel.ctx(&t)).await;
+    assert!(matches!(r.outcome, Outcome::Error { .. }), "{:?}", r.outcome);
+    assert!(b2.keys().is_empty());
+}
+
+#[tokio::test]
+async fn objeto_borrado_por_detras_se_vuelve_a_subir() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir("fig.png", [0u8, 5, 5]);
+    pc.sync(&t).await;
+    let fig = format::object_key(&sha256_hex(&[0u8, 5, 5]));
+    b.delete(&fig).await.unwrap();
+    pc.escribir("main.tex", "cambio\n");
+    assert!(matches!(pc.sync(&t).await, Outcome::Uploaded { .. }));
+    assert!(b.keys().contains(&fig), "el objeto que faltaba se vuelve a subir");
+}
+
+#[tokio::test]
+async fn limpieza_respeta_subidas_en_curso_y_bases_protegidas() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", "v0\n");
+    pc.sync(&t).await;
+    let pid = pc.pid();
+    let primera = commits(&b, &pid).await.remove(0).id;
+    for i in 1..=24 {
+        pc.escribir("main.tex", format!("v{i}\n"));
+        pc.sync(&t).await;
+    }
+    // Objeto de una subida en curso de otro equipo: aún no lo referencia ningún commit.
+    let en_vuelo = format::object_key(&sha256_hex(b"en vuelo"));
+    b.put(&en_vuelo, b"en vuelo".to_vec()).await.unwrap();
+    tinta::cloud::engine::gc(&pid, &t[0], std::slice::from_ref(&primera)).await.unwrap();
+    let cs = commits(&b, &pid).await;
+    assert!(cs.iter().any(|c| c.id == primera), "la base protegida se conserva");
+    let hay = |s: &str| b.keys().contains(&format::object_key(&sha256_hex(s.as_bytes())));
+    assert!(hay("v0\n") && hay("v24\n"));
+    assert!(b.keys().contains(&en_vuelo));
+    assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+}
+
+#[tokio::test]
+async fn descargar_con_nombre_ocupado_usa_otro_y_no_toca_el_existente() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.escribir("notas.txt", "mío\n");
+    let nombre = download(&cel.root, &pc.pid(), &cel.ctx(&t)).await.unwrap();
+    assert_eq!(nombre, "tesis (2)");
+    assert_eq!(std::fs::read_to_string(cel.root.join("tesis (2)/main.tex")).unwrap(), DIEZ);
+    assert_eq!(cel.leer("notas.txt"), "mío\n");
+    assert!(!cel.dir().join("main.tex").exists());
+    // Un error al bajar no borra una carpeta que no creó esta llamada.
+    b.fail_reads(true);
+    assert!(download(&cel.root, &pc.pid(), &cel.ctx(&t)).await.is_err());
+    assert!(cel.root.join("tesis (2)/main.tex").exists() && cel.dir().join("notas.txt").exists());
 }
