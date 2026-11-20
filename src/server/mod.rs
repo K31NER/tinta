@@ -65,6 +65,8 @@ pub struct AppState {
     pub translate_fn: RwLock<TranslateFn>,
     /// Papers que se están traduciendo ahora (un trabajo por paper).
     pub library_jobs: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Respaldo en la nube (configuración, planificador y estado).
+    pub cloud: Arc<crate::cloud::scheduler::Cloud>,
     tunnel: tokio::sync::Mutex<Option<Tunnel>>,
     /// Dominio público del túnel (`xxx.trycloudflare.com`), si está abierto.
     public_host: RwLock<Option<String>>,
@@ -85,8 +87,15 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
     let settings_path = crate::ai::default_settings_path(&root);
     let voice_dir = settings_path.parent().map(|d| d.join("whistle")).unwrap_or_else(|| root.join(".tinta-whistle"));
     let translator = crate::translate::Translator::new(settings_path.parent().map(|d| d.join("traductor")).unwrap_or_else(|| root.join(".tinta-traductor")));
+    // `nube.json` va junto a los ajustes. Crearlo no lee ni escribe nada todavía.
+    let nube_path = settings_path.parent().map(|d| d.join("nube.json")).unwrap_or_else(|| root.join(".tinta-nube.json"));
+    let cloud = crate::cloud::scheduler::Cloud::new(crate::cloud::config::CloudStore::new(nube_path), root.clone());
+    let collab = Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check)));
+    let c = cloud.clone();
+    let _ = collab.on_saved.set(Arc::new(move |dir: &std::path::Path| c.saved(dir)));
     Ok(Arc::new(AppState {
-        collab: Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check))),
+        collab,
+        cloud,
         local_hosts: vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         root,
         cfg,
@@ -374,6 +383,7 @@ pub async fn start(cfg: Config) -> Result<Running> {
     };
 
     let shutdown = state.shutdown.clone();
+    tokio::spawn(state.cloud.clone().run(shutdown.clone()));
     let local = axum::serve(listener, local_router(state.clone()))
         .with_graceful_shutdown(shutdown.clone().cancelled_owned());
     let remote = axum::serve(remote_listener, remote_router(state.clone()))

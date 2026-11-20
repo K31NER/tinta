@@ -194,6 +194,15 @@ impl CloudStore {
         }
     }
 
+    /// `None` si `nube.json` se puede leer (o aún no existe); si está dañado, el aviso para la
+    /// interfaz. Mientras tanto no se respalda nada (sin destinos) ni se guarda ningún cambio.
+    pub fn health(&self) -> Option<String> {
+        let _g = self.guard();
+        self.read().err().map(|e| {
+            format!("nube.json está dañado o no se puede leer ({e}); revísalo o bórralo para configurar la nube de nuevo")
+        })
+    }
+
     fn modify(&self, f: impl FnOnce(&mut CloudSettings) -> Result<()>) -> Result<CloudSettings> {
         let _g = self.guard();
         let mut s = self.read()?.unwrap_or_default();

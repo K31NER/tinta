@@ -7,7 +7,7 @@ pub mod ws;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use serde_json::json;
@@ -49,11 +49,17 @@ pub struct Collab {
     rooms: Mutex<HashMap<(PathBuf, String), Arc<Room>>>,
     hubs: Mutex<HashMap<PathBuf, Arc<ProjectHub>>>,
     compiler: Arc<Compiler>,
+    /// Aviso de «proyecto guardado o cambiado en disco» (respaldo en la nube). Lo rellena
+    /// `AppState` al arrancar; debe ser barato y no bloquear.
+    pub on_saved: OnceLock<OnSaved>,
 }
+
+/// Aviso de proyecto guardado: recibe la carpeta del proyecto.
+pub type OnSaved = Arc<dyn Fn(&Path) + Send + Sync>;
 
 impl Collab {
     pub fn new(compiler: Arc<Compiler>) -> Arc<Self> {
-        Arc::new(Self { rooms: Mutex::default(), hubs: Mutex::default(), compiler })
+        Arc::new(Self { rooms: Mutex::default(), hubs: Mutex::default(), compiler, on_saved: OnceLock::new() })
     }
 
     pub fn compiler(&self) -> &Arc<Compiler> {
@@ -125,7 +131,7 @@ impl Collab {
         room.add_conn();
         rooms.insert(key, room.clone());
         drop(rooms);
-        tokio::spawn(save_loop(Arc::downgrade(&room), self.hub(dir)));
+        tokio::spawn(save_loop(Arc::downgrade(&room), self.hub(dir), self.on_saved.get().cloned()));
         Ok(room)
     }
 
@@ -147,7 +153,7 @@ impl Collab {
 }
 
 /// Guarda la sala en disco con debounce y pide compilar el proyecto.
-async fn save_loop(room: Weak<Room>, hub: Arc<ProjectHub>) {
+async fn save_loop(room: Weak<Room>, hub: Arc<ProjectHub>, on_saved: Option<OnSaved>) {
     loop {
         let Some(changed) = room.upgrade().map(|r| r.changed.clone()) else { return };
         changed.notified().await;
@@ -165,6 +171,9 @@ async fn save_loop(room: Weak<Room>, hub: Arc<ProjectHub>) {
             Ok(Ok(true)) => {
                 hub.send(json!({ "type": "saved", "path": r.rel }));
                 hub.compile_requested.notify_one();
+                if let Some(f) = &on_saved {
+                    f(&hub.dir);
+                }
             }
             Ok(Ok(false)) => {}
             Ok(Err(e)) => {

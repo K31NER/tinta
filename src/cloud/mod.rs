@@ -12,3 +12,4 @@ pub mod merge;
 pub mod format;
 pub mod engine;
 mod fold;
+pub mod scheduler;
