@@ -51,7 +51,7 @@ pub struct SyncReport {
     pub target_errors: Vec<(String, String)>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FileConflict {
     Text { path: String, chunks: Vec<Chunk>, remote_device: String, remote_time: u64 },
@@ -67,6 +67,9 @@ impl FileConflict {
         }
     }
 }
+
+/// Mensaje de `resolve` cuando los conflictos ya no son los que vio el usuario (la API responde 409).
+pub const STALE: &str = "El proyecto cambió mientras tanto: revisa de nuevo los conflictos antes de aplicar";
 
 /// Decisión del usuario para una ruta: `picks` (un `Pick` por bloque en conflicto, en orden)
 /// para texto; `binary` para un archivo binario o un borrado contra un cambio.
@@ -213,7 +216,7 @@ async fn run(
             None => actual,
             Some((res, seen)) => {
                 if actual.conflicts != seen {
-                    bail!("El proyecto cambió mientras tanto: revisa de nuevo los conflictos antes de aplicar");
+                    bail!("{STALE}");
                 }
                 fold::fold(&dir, &mut remote, &commits, base, &state.base_files, local, Some(res)).await?
             }

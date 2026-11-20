@@ -13,6 +13,7 @@
 //! puerto remoto.
 
 mod api;
+mod cloud_api;
 mod library_api;
 mod assets;
 
@@ -81,6 +82,13 @@ pub type Shared = Arc<AppState>;
 pub type TranslateFn = Arc<dyn Fn(&[String]) -> Result<Vec<String>> + Send + Sync>;
 
 pub fn build_state(cfg: Config) -> Result<Shared> {
+    build_state_with(cfg, |root, nube_path| crate::cloud::scheduler::Cloud::new(crate::cloud::config::CloudStore::new(nube_path), root))
+}
+
+/// Como `build_state`, pero quien llama decide cómo se crea la nube (las pruebas la crean con
+/// backends falsos). Recibe la raíz de proyectos y la ruta por defecto de `nube.json`.
+#[doc(hidden)]
+pub fn build_state_with(cfg: Config, make_cloud: impl FnOnce(PathBuf, PathBuf) -> Arc<crate::cloud::scheduler::Cloud>) -> Result<Shared> {
     std::fs::create_dir_all(&cfg.dir)?;
     let root = paths::canonical(&cfg.dir).map_err(|e| anyhow::anyhow!("{}: {e}", cfg.dir.display()))?;
     let port = cfg.port;
@@ -89,7 +97,7 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
     let translator = crate::translate::Translator::new(settings_path.parent().map(|d| d.join("traductor")).unwrap_or_else(|| root.join(".tinta-traductor")));
     // `nube.json` va junto a los ajustes. Crearlo no lee ni escribe nada todavía.
     let nube_path = settings_path.parent().map(|d| d.join("nube.json")).unwrap_or_else(|| root.join(".tinta-nube.json"));
-    let cloud = crate::cloud::scheduler::Cloud::new(crate::cloud::config::CloudStore::new(nube_path), root.clone());
+    let cloud = make_cloud(root.clone(), nube_path);
     let collab = Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check)));
     let c = cloud.clone();
     let _ = collab.on_saved.set(Arc::new(move |dir: &std::path::Path| c.saved(dir)));
@@ -196,6 +204,8 @@ pub fn local_router(state: Shared) -> Router {
             .merge(api::project_routes())
             // Biblioteca: solo en el listener local (nunca por el túnel).
             .merge(library_api::routes())
+            // Nube: también solo en el listener local.
+            .merge(cloud_api::routes())
             .merge(assets::routes())
             .layer(DefaultBodyLimit::max(state.cfg.max_upload_bytes))
             .layer(middleware::from_fn_with_state(state.clone(), local_guard))

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use similar::{capture_diff_slices, Algorithm, DiffTag};
 
 /// Un tramo del resultado. Las líneas llevan su terminador (el de `local`).
-#[derive(Serialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub enum Chunk {
     Same(Vec<String>),
     Conflict { local: Vec<String>, remote: Vec<String>, base: Vec<String> },

@@ -281,6 +281,41 @@ impl Cloud {
         Ok((targets, errs))
     }
 
+    /// Destinos listos para el motor (el principal primero). Falla si el principal no se puede
+    /// construir; sin destinos devuelve una lista vacía (el motor lo avisa).
+    pub(crate) fn build_targets(&self, s: &CloudSettings) -> Result<Vec<Target>> {
+        self.targets(s).map(|(t, _)| t).map_err(|(_, m)| anyhow::anyhow!(m))
+    }
+
+    /// Backend de un destino (el de pruebas si lo hay para su id).
+    pub(crate) fn backend_of(&self, d: &super::config::Destination) -> Result<Arc<dyn Backend>> {
+        match self.overrides.get(&d.id) {
+            Some(b) => Ok(b.clone()),
+            None => CloudSettings::backend(d),
+        }
+    }
+
+    /// Baja un proyecto de la nube a una carpeta nueva, con el cerrojo del nombre final mientras
+    /// se baja. Devuelve el nombre de la carpeta.
+    pub async fn download(&self, project_id: &str) -> Result<String> {
+        let s = self.store.load();
+        let targets = self.build_targets(&s)?;
+        let ctx = Ctx { targets: &targets, sync: true, device: &s.device_id, device_name: &s.device_name };
+        let remotos = engine::list_remote(&ctx).await?;
+        let Some(p) = remotos.iter().find(|p| p.id == project_id) else { bail!("Ese proyecto no está en la nube") };
+        if p.deleted {
+            bail!("Ese proyecto se borró de la nube");
+        }
+        for nombre in engine::download_names(&p.name) {
+            let _cerrojo = self.lock_project(&nombre).await;
+            if engine::download_as(&self.root, project_id, &nombre, &ctx).await? {
+                self.lock().projects.insert(nombre.clone(), json!({ "state": "pulled", "files": 0, "skipped": [] }));
+                return Ok(nombre);
+            }
+        }
+        bail!("No hay ningún nombre libre para el proyecto")
+    }
+
     async fn run_project(&self, name: &str) {
         let s = self.store.load();
         if s.destinations.is_empty() || s.excluded.iter().any(|p| p == name) {

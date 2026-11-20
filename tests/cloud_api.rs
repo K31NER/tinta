@@ -1,0 +1,360 @@
+//! API local de la nube: destinos, programa, conflictos y borrado, con un destino en memoria.
+//! Nada de esto debe verse por el túnel ni sin `Origin` local, ni devolver secretos.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use tinta::cloud::config::{CloudStore, Creds, Destination};
+use tinta::cloud::engine::{Ctx, Outcome, Target, download, sync_project};
+use tinta::cloud::format;
+use tinta::cloud::s3::S3Config;
+use tinta::cloud::scheduler::Cloud;
+use tinta::cloud::{Backend, MemBackend};
+use tinta::config::Config;
+use tinta::server::{self, Shared};
+
+const H: &str = "127.0.0.1:4646";
+const O: &str = "http://127.0.0.1:4646";
+const SECRETO: &str = "SUPERSECRETO987654";
+
+fn s3(secret: &str, endpoint: &str) -> S3Config {
+    S3Config {
+        endpoint: endpoint.into(),
+        region: "us-east-1".into(),
+        bucket: "falso".into(),
+        access_key: "AKIAFALSA".into(),
+        secret_key: secret.into(),
+    }
+}
+
+fn destino(id: &str) -> Destination {
+    Destination { id: id.into(), provider: "s3-otro".into(), label: "Pruebas".into(), primary: false, creds: Creds::S3(s3(SECRETO, "https://s3.example.com")) }
+}
+
+/// Servidor con un destino «d1» (en memoria) ya configurado; `extra` son más backends por id.
+fn state(extra: Vec<(&str, Arc<dyn Backend>)>) -> (tempfile::TempDir, Shared, Arc<MemBackend>) {
+    let t = tempfile::tempdir().unwrap();
+    let mem = MemBackend::new();
+    let mut m: HashMap<String, Arc<dyn Backend>> = HashMap::from([("d1".to_string(), mem.clone() as Arc<dyn Backend>)]);
+    m.extend(extra.into_iter().map(|(k, v)| (k.to_string(), v)));
+    let nube = t.path().join("ajustes").join("nube.json");
+    let cfg = Config { dir: t.path().join("proyectos"), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let st = server::build_state_with(cfg, |root, _| {
+        let store = CloudStore::new(nube);
+        store.add(destino("d1")).unwrap();
+        Cloud::with_backends(store, root, m)
+    })
+    .unwrap();
+    (t, st, mem)
+}
+
+async fn call(st: &Shared, method: &str, uri: &str, body: Value, origin: bool) -> (StatusCode, Value) {
+    let mut b = Request::builder().method(method).uri(uri).header("host", H);
+    if origin {
+        b = b.header("origin", O);
+    }
+    let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
+    let r = server::local_router(st.clone()).oneshot(b.header("content-type", "application/json").body(body).unwrap()).await.unwrap();
+    let code = r.status();
+    let bytes = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+    (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn api(st: &Shared, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    call(st, method, uri, body, true).await
+}
+
+fn lineas(n: usize) -> String {
+    (1..=n).map(|i| format!("linea {i}\n")).collect()
+}
+
+fn cambiar(texto: &str, linea: usize, nuevo: &str) -> String {
+    texto.lines().enumerate().map(|(i, l)| if i + 1 == linea { format!("{nuevo}\n") } else { format!("{l}\n") }).collect()
+}
+
+fn proyecto(st: &Shared, nombre: &str) -> PathBuf {
+    let dir = tinta::projects::create(&st.root, nombre).unwrap();
+    std::fs::write(dir.join("main.tex"), lineas(10)).unwrap();
+    dir
+}
+
+async fn respaldar(st: &Shared, nombre: &str) {
+    st.cloud.sync_now(Some(nombre.to_string())).await.unwrap();
+}
+
+fn ctx_de<'a>(targets: &'a [Target], device: &'a str) -> Ctx<'a> {
+    Ctx { targets, sync: true, device, device_name: device }
+}
+
+#[tokio::test]
+async fn no_se_ve_por_el_tunel() {
+    let (_t, st, _) = state(vec![]);
+    st.set_public_host(Some("prueba.trycloudflare.com".into()));
+    for uri in ["/api/nube", "/api/nube/remotos", "/nube", "/nube/ajustes"] {
+        let r = server::remote_router(st.clone())
+            .oneshot(Request::builder().uri(uri).header("host", "prueba.trycloudflare.com").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_ne!(r.status(), StatusCode::OK, "{uri}");
+    }
+    // En local sí.
+    let r = server::local_router(st.clone()).oneshot(Request::builder().uri("/nube").header("host", H).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn post_sin_origin_es_rechazado() {
+    let (_t, st, _) = state(vec![]);
+    for (m, u) in [
+        ("POST", "/api/nube/respaldar"),
+        ("PATCH", "/api/nube/programa"),
+        ("DELETE", "/api/nube/destinos/d1"),
+        ("POST", "/api/nube/destinos/d1/principal"),
+    ] {
+        let (c, _) = call(&st, m, u, json!({}), false).await;
+        assert_eq!(c, StatusCode::FORBIDDEN, "{m} {u}");
+    }
+    assert_eq!(st.cloud.store.load().destinations.len(), 1);
+}
+
+#[tokio::test]
+async fn get_no_devuelve_secretos() {
+    let (_t, st, _) = state(vec![]);
+    let (c, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert_eq!(c, StatusCode::OK);
+    let txt = v.to_string();
+    assert!(!txt.contains(SECRETO), "{txt}");
+    assert!(!txt.contains("AKIAFALSA"), "{txt}");
+    assert_eq!(v["settings"]["destinations"][0]["hint"], "7654");
+    assert!(v["status"]["destinations"].is_array());
+    assert!(v["error"].is_null());
+}
+
+#[tokio::test]
+async fn nube_json_danado_se_avisa() {
+    let (t, st, _) = state(vec![]);
+    std::fs::write(t.path().join("ajustes").join("nube.json"), "{ esto no es json").unwrap();
+    let (c, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert_eq!(c, StatusCode::OK);
+    assert!(v["error"].as_str().unwrap().contains("dañado"), "{v}");
+}
+
+#[tokio::test]
+async fn destinos_se_prueban_antes_de_guardar() {
+    let roto = MemBackend::new();
+    roto.fail_next_puts(1);
+    let bueno = MemBackend::new();
+    let (_t, st, _) = state(vec![("roto", roto as Arc<dyn Backend>), ("bueno", bueno.clone() as Arc<dyn Backend>)]);
+    let cuerpo = |id: &str, secret: &str| {
+        json!({ "id": id, "provider": "s3-otro", "label": "Otro", "creds": { "kind": "s3", "endpoint": "https://s3.example.com",
+            "region": "us-east-1", "bucket": "b", "access_key": "AKIAX", "secret_key": secret } })
+    };
+    // Falla la prueba: 400, no se guarda y el mensaje no trae el secreto.
+    let (c, v) = api(&st, "POST", "/api/nube/destinos", cuerpo("roto", "OTROSECRETO12345")).await;
+    assert_eq!(c, StatusCode::BAD_REQUEST, "{v}");
+    assert!(!v.to_string().contains("OTROSECRETO12345"));
+    assert_eq!(st.cloud.store.load().destinations.len(), 1);
+    // Pasa la prueba: se guarda y no hay secretos en la respuesta.
+    let (c, v) = api(&st, "POST", "/api/nube/destinos", cuerpo("bueno", "OTROSECRETO12345")).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    assert!(!v.to_string().contains("OTROSECRETO12345"));
+    assert_eq!(st.cloud.store.load().destinations.len(), 2);
+    assert!(bueno.keys().is_empty(), "el objeto de prueba se borra");
+    // Destino real inalcanzable: 400 sin secretos.
+    let (c, v) = api(
+        &st,
+        "POST",
+        "/api/nube/destinos",
+        json!({ "provider": "s3-otro", "label": "X", "creds": {
+            "kind": "s3", "endpoint": "http://127.0.0.1:1", "region": "us-east-1", "bucket": "b", "access_key": "AK", "secret_key": "TERCERSECRETO999" } }),
+    )
+    .await;
+    assert_eq!(c, StatusCode::BAD_REQUEST, "{v}");
+    assert!(!v.to_string().contains("TERCERSECRETO999"));
+    // Probar, principal y quitar.
+    let (c, _) = api(&st, "POST", "/api/nube/destinos/bueno/probar", json!({})).await;
+    assert_eq!(c, StatusCode::OK);
+    let (c, _) = api(&st, "POST", "/api/nube/destinos/nada/probar", json!({})).await;
+    assert_eq!(c, StatusCode::NOT_FOUND);
+    let (c, _) = api(&st, "POST", "/api/nube/destinos/bueno/principal", json!({})).await;
+    assert_eq!(c, StatusCode::OK);
+    assert!(st.cloud.store.load().destinations.iter().any(|d| d.id == "bueno" && d.primary));
+    let (c, _) = api(&st, "DELETE", "/api/nube/destinos/bueno", Value::Null).await;
+    assert_eq!(c, StatusCode::OK);
+    assert_eq!(st.cloud.store.load().destinations.len(), 1);
+}
+
+#[tokio::test]
+async fn programa_respaldar_y_excluir() {
+    let (_t, st, mem) = state(vec![]);
+    let (c, v) = api(&st, "PATCH", "/api/nube/programa", json!({ "mode": "interval", "interval_min": 15, "sync": true })).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let s = st.cloud.store.load();
+    assert_eq!((s.interval_min, s.sync), (15, true));
+    let (c, _) = api(&st, "PATCH", "/api/nube/programa", json!({ "mode": "interval", "interval_min": 7, "sync": true })).await;
+    assert_eq!(c, StatusCode::BAD_REQUEST);
+
+    proyecto(&st, "tesis");
+    let (c, _) = api(&st, "POST", "/api/nube/respaldar", json!({ "project": "tesis" })).await;
+    assert_eq!(c, StatusCode::ACCEPTED);
+    for _ in 0..200 {
+        if !mem.keys().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(!mem.keys().is_empty(), "el respaldo debe subir algo");
+    let (c, _) = api(&st, "POST", "/api/nube/respaldar", json!({ "project": "../fuera" })).await;
+    assert_eq!(c, StatusCode::BAD_REQUEST);
+    let (c, _) = api(&st, "POST", "/api/nube/respaldar", Value::Null).await;
+    assert_eq!(c, StatusCode::ACCEPTED);
+
+    let (c, _) = api(&st, "PATCH", "/api/nube/proyectos/tesis", json!({ "excluded": true })).await;
+    assert_eq!(c, StatusCode::OK);
+    assert_eq!(st.cloud.store.load().excluded, vec!["tesis".to_string()]);
+    let (c, _) = api(&st, "POST", "/api/nube/respaldar", json!({ "project": "tesis" })).await;
+    assert_eq!(c, StatusCode::BAD_REQUEST);
+    let (c, _) = api(&st, "PATCH", "/api/nube/proyectos/..", json!({ "excluded": true })).await;
+    assert_ne!(c, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn remotos_y_descarga() {
+    let (t, st, mem) = state(vec![]);
+    // Otro equipo sube «articulo».
+    let otro = t.path().join("otro");
+    std::fs::create_dir_all(otro.join("articulo")).unwrap();
+    std::fs::write(otro.join("articulo").join("main.tex"), lineas(4)).unwrap();
+    let targets = [Target { id: "d1".into(), backend: mem.clone() }];
+    let rep = sync_project(&otro.join("articulo"), "articulo", &ctx_de(&targets, "otro")).await;
+    assert!(matches!(rep.outcome, Outcome::Uploaded { .. }), "{rep:?}");
+    let pid = format::load_state(&otro.join("articulo")).unwrap().project_id;
+
+    let (c, v) = api(&st, "GET", "/api/nube/remotos", Value::Null).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    assert_eq!(v[0]["id"], pid);
+    assert_eq!(v[0]["name"], "articulo");
+
+    let (c, v) = api(&st, "POST", &format!("/api/nube/remotos/{pid}/descargar"), json!({})).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    assert_eq!(v["name"], "articulo");
+    assert_eq!(std::fs::read_to_string(st.root.join("articulo").join("main.tex")).unwrap(), lineas(4));
+    // Otra vez: el nombre está ocupado y baja con « (2)».
+    let (_, v) = api(&st, "POST", &format!("/api/nube/remotos/{pid}/descargar"), json!({})).await;
+    assert_eq!(v["name"], "articulo (2)");
+    let (c, _) = api(&st, "POST", "/api/nube/remotos/noexiste/descargar", json!({})).await;
+    assert_eq!(c, StatusCode::BAD_REQUEST);
+}
+
+/// Deja `tesis` con un conflicto en `main.tex` (este equipo contra «pc» en la nube).
+async fn con_conflicto(t: &Path, st: &Shared, mem: &Arc<MemBackend>) -> (PathBuf, String) {
+    let dir = proyecto(st, "tesis");
+    respaldar(st, "tesis").await;
+    let pid = format::load_state(&dir).unwrap().project_id;
+    let targets = [Target { id: "d1".into(), backend: mem.clone() as Arc<dyn Backend> }];
+    let pc = t.join("pc");
+    std::fs::create_dir_all(&pc).unwrap();
+    let nombre = download(&pc, &pid, &ctx_de(&targets, "pc")).await.unwrap();
+    let pcdir = pc.join(nombre);
+    std::fs::write(pcdir.join("main.tex"), cambiar(&lineas(10), 2, "DOS en pc")).unwrap();
+    let rep = sync_project(&pcdir, "tesis", &ctx_de(&targets, "pc")).await;
+    assert!(matches!(rep.outcome, Outcome::Uploaded { .. }), "{rep:?}");
+    // El equipo local cambia la misma línea; sincronizar está apagado: sube sin unir.
+    std::fs::write(dir.join("main.tex"), cambiar(&lineas(10), 2, "DOS en cel")).unwrap();
+    respaldar(st, "tesis").await;
+    (dir, pid)
+}
+
+#[tokio::test]
+async fn conflictos_ida_y_vuelta() {
+    let (t, st, mem) = state(vec![]);
+    let (dir, _) = con_conflicto(t.path(), &st, &mem).await;
+    let (c, v) = api(&st, "GET", "/api/nube/proyectos/tesis/conflictos", Value::Null).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    assert_eq!(v["conflicts"].as_array().unwrap().len(), 1);
+    assert_eq!(v["conflicts"][0]["path"], "main.tex");
+    assert!(v["merged"].is_number());
+    let visto = v["conflicts"].clone();
+
+    // El archivo cambia mientras el usuario decide: 409 y no se toca.
+    let editado = cambiar(&cambiar(&lineas(10), 2, "DOS en cel"), 7, "siete editado");
+    std::fs::write(dir.join("main.tex"), &editado).unwrap();
+    let resol = json!([{ "path": "main.tex", "picks": ["remote"] }]);
+    let (c, v) = api(&st, "POST", "/api/nube/proyectos/tesis/conflictos", json!({ "seen": visto, "resolutions": resol })).await;
+    assert_eq!(c, StatusCode::CONFLICT, "{v}");
+    assert_eq!(std::fs::read_to_string(dir.join("main.tex")).unwrap(), editado);
+
+    // Vuelve a verlos y resuelve.
+    let (_, v) = api(&st, "GET", "/api/nube/proyectos/tesis/conflictos", Value::Null).await;
+    let (c, out) = api(&st, "POST", "/api/nube/proyectos/tesis/conflictos", json!({ "seen": v["conflicts"], "resolutions": resol })).await;
+    assert_eq!(c, StatusCode::OK, "{out}");
+    assert!(std::fs::read_to_string(dir.join("main.tex")).unwrap().contains("DOS en pc"));
+    assert!(!format::load_state(&dir).unwrap().conflict);
+    let (_, v) = api(&st, "GET", "/api/nube/proyectos/tesis/conflictos", Value::Null).await;
+    assert_eq!(v["conflicts"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn borrar_proyecto_con_nube_deja_marca() {
+    let (_t, st, mem) = state(vec![]);
+    let dir = proyecto(&st, "tesis");
+    respaldar(&st, "tesis").await;
+    let pid = format::load_state(&dir).unwrap().project_id;
+    let (c, v) = api(&st, "DELETE", "/api/projects/tesis?nube=1", Value::Null).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    assert!(!dir.exists());
+    assert!(mem.keys().contains(&format!("tinta/proyectos/{pid}/borrado.json")), "{:?}", mem.keys());
+}
+
+#[tokio::test]
+async fn borrar_sin_nube_ignora_el_proyecto_y_si_falla_la_marca_no_se_borra() {
+    let (_t, st, mem) = state(vec![]);
+    let dir = proyecto(&st, "tesis");
+    respaldar(&st, "tesis").await;
+    let pid = format::load_state(&dir).unwrap().project_id;
+    let (c, _) = api(&st, "DELETE", "/api/projects/tesis", Value::Null).await;
+    assert_eq!(c, StatusCode::OK);
+    assert!(!dir.exists());
+    assert!(!mem.keys().iter().any(|k| k.ends_with("borrado.json")));
+    assert!(st.cloud.store.load().ignored.contains(&pid));
+
+    // Con la marca imposible de escribir, el proyecto se queda donde está.
+    let dir = proyecto(&st, "otro");
+    respaldar(&st, "otro").await;
+    mem.fail_next_puts(5);
+    let (c, v) = api(&st, "DELETE", "/api/projects/otro?nube=1", Value::Null).await;
+    assert_ne!(c, StatusCode::OK, "{v}");
+    assert!(dir.exists());
+}
+
+#[tokio::test]
+async fn volver_a_respaldar_da_id_nuevo() {
+    let (_t, st, _mem) = state(vec![]);
+    let dir = proyecto(&st, "tesis");
+    respaldar(&st, "tesis").await;
+    let mut s = format::load_state(&dir).unwrap();
+    let viejo = s.project_id.clone();
+    s.unsynced_after_delete = true;
+    format::save_state(&dir, &s).unwrap();
+    let (c, v) = api(&st, "POST", "/api/nube/proyectos/tesis/volver-a-respaldar", json!({})).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let nuevo = v["project_id"].as_str().unwrap().to_string();
+    assert_ne!(nuevo, viejo);
+    for _ in 0..200 {
+        let s = format::load_state(&dir).unwrap();
+        if !s.bases.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let s = format::load_state(&dir).unwrap();
+    assert_eq!(s.project_id, nuevo);
+    assert!(!s.unsynced_after_delete);
+    assert!(!s.bases.is_empty(), "debe respaldarse con el id nuevo");
+}
