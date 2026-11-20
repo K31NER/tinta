@@ -1,0 +1,5 @@
+//! Respaldo en la nube: backends de almacenamiento y motor de sincronización.
+
+pub mod backend;
+
+pub use backend::{test_connection, Backend, BoxFut, MemBackend};

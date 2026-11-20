@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod app;
+pub mod cloud;
 pub mod collab;
 pub mod compile;
 pub mod config;
