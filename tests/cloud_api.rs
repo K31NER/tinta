@@ -358,3 +358,16 @@ async fn volver_a_respaldar_da_id_nuevo() {
     assert!(!s.unsynced_after_delete);
     assert!(!s.bases.is_empty(), "debe respaldarse con el id nuevo");
 }
+
+#[tokio::test]
+async fn get_lista_los_proyectos_con_respaldo() {
+    let (_t, st, _mem) = state(vec![]);
+    let dir = proyecto(&st, "tesis");
+    proyecto(&st, "suelto");
+    respaldar(&st, "tesis").await;
+    let pid = format::load_state(&dir).unwrap().project_id;
+    let (c, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert_eq!(c, StatusCode::OK);
+    // Con estado de nube guardado (para ofrecer «Borrarlo también de la nube»).
+    assert_eq!(v["backed_up"], json!([{ "name": "tesis", "id": pid }]), "{v}");
+}

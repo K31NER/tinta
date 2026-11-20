@@ -54,8 +54,18 @@ fn public(st: &Shared) -> Value {
 
 async fn overview(State(st): State<Shared>) -> Json<Value> {
     let status = st.cloud.status();
+    // Proyectos que ya tienen estado de nube (la interfaz ofrece «Borrarlo también de la nube»).
+    // Con su id, para no listar como «Solo en la nube» lo que ya está aquí.
+    let backed_up: Vec<Value> = projects::list(&st.root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| {
+            let id = cloud_id(&paths::project_dir(&st.root, &p.name).ok()?)?;
+            Some(json!({ "name": p.name, "id": id }))
+        })
+        .collect();
     // `health` ya dice si nube.json está dañado; arriba, para que la interfaz lo muestre sin buscar.
-    Json(json!({ "settings": public(&st), "error": status["health"].clone(), "status": status }))
+    Json(json!({ "settings": public(&st), "error": status["health"].clone(), "status": status, "backed_up": backed_up }))
 }
 
 #[derive(Deserialize)]

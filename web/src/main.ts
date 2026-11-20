@@ -17,5 +17,6 @@ if (lib) {
 } else if (m) {
   void renderEditor(app, decodeURIComponent(m[1]));
 } else {
+  // Portada; `/biblioteca` y `/nube` (o `?biblioteca`, `?nube`) abren esa sección.
   void renderHome(app);
 }
