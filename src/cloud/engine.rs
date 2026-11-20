@@ -177,23 +177,27 @@ async fn run(
     let pid = state.project_id.clone();
     let mut remote = Remote::new(primary.backend.as_ref());
 
+    // Tras un borrado con cambios sin subir no se sincroniza ni se sube nada, a ningún
+    // destino, aunque el principal no responda o ya no tenga la marca.
+    if state.unsynced_after_delete && resolution.is_none() {
+        let by = match remote.deleted(&pid).await {
+            Ok(Some(d)) => d.device_name,
+            _ => String::new(),
+        };
+        return Ok(Outcome::DeletedElsewhere { moved_to_trash: false, by });
+    }
+
     // Lectura del principal: marca de borrado y, si toca unir, sus commits. Con un conflicto
     // pendiente se recalcula aunque no se sincronice: mientras siga, el proyecto no sube nada.
     let unir = ctx.sync || resolution.is_some() || state.conflict;
     let leido: Result<(Option<Deleted>, Vec<Commit>)> = async {
         let marca = remote.deleted(&pid).await?;
-        // Tras un borrado con cambios sin subir se sigue sin sincronizar aunque la marca ya
-        // no se lea: nunca se vuelve a subir a ese id.
-        if marca.is_none() && state.unsynced_after_delete {
-            let d = Deleted { time: 0, device: String::new(), device_name: String::new(), last_commit: None };
-            return Ok((Some(d), Vec::new()));
-        }
         let commits = if unir && marca.is_none() { remote.commits(&pid).await? } else { Vec::new() };
         Ok((marca, commits))
     }
     .await;
     let (commits, principal_caido) = match leido {
-        Ok((Some(d), _)) => return borrado_en_otro_equipo(&dir, name, &mut state, &d, &l0, primary).await,
+        Ok((Some(d), _)) => return borrado_en_otro_equipo(&dir, name, &mut state, &d, &l0, primary, !rep.skipped.is_empty()).await,
         Ok((None, c)) => (c, None),
         // Sin poder leer el principal no se une ni se escribe nada, pero los secundarios
         // reciben el estado local (salvo con un conflicto pendiente o al resolver).
@@ -335,13 +339,13 @@ async fn borrado_en_otro_equipo(
     d: &Deleted,
     l0: &BTreeMap<String, FileRef>,
     primary: &Target,
+    con_omitidos: bool,
 ) -> Result<Outcome> {
     let by = d.device_name.clone();
-    if state.unsynced_after_delete {
-        return Ok(Outcome::DeletedElsewhere { moved_to_trash: false, by });
-    }
-    let mut limpio = &state.base_files == l0;
+    // Un archivo omitido (nombre no admitido) nunca se respaldó: cuenta como cambio sin subir.
+    let mut limpio = !con_omitidos && &state.base_files == l0;
     if !limpio
+        && !con_omitidos
         && let Some(id) = &d.last_commit
         // Si el commit ya no está (limpieza), no se puede afirmar que esté limpio.
         && let Some(bytes) = primary.backend.get(&format::commit_key(&state.project_id, id)).await?
@@ -351,6 +355,9 @@ async fn borrado_en_otro_equipo(
     }
     if limpio {
         let root = dir.parent().context("El proyecto no tiene carpeta de proyectos")?;
+        if dir.file_name().and_then(|n| n.to_str()) != Some(name) {
+            bail!("La carpeta del proyecto no coincide con su nombre «{name}»");
+        }
         crate::projects::trash(root, name)?;
         return Ok(Outcome::DeletedElsewhere { moved_to_trash: true, by });
     }

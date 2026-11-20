@@ -471,6 +471,60 @@ async fn borrado_con_cambios_sin_subir_se_conserva() {
 }
 
 #[tokio::test]
+async fn borrado_con_principal_caido_no_sube_al_secundario() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
+    cel.escribir("main.tex", "cambio
+");
+    cel.sync(&t).await;
+    assert!(format::load_state(&cel.dir()).unwrap().unsynced_after_delete);
+    let b2 = MemBackend::new();
+    let dos = vec![
+        Target { id: "principal".into(), backend: b.clone() },
+        Target { id: "copia".into(), backend: b2.clone() },
+    ];
+    b.fail_reads(true);
+    let r = sync_project(&cel.dir(), "tesis", &cel.ctx(&dos)).await;
+    assert!(matches!(r.outcome, Outcome::DeletedElsewhere { moved_to_trash: false, .. }), "{:?}", r.outcome);
+    assert!(b2.keys().is_empty());
+}
+
+#[tokio::test]
+async fn borrado_con_archivo_omitido_se_conserva() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
+    cel.escribir("Q&A.tex", "x");
+    let r = sync_project(&cel.dir(), "tesis", &cel.ctx(&t)).await;
+    assert_eq!(r.outcome, Outcome::DeletedElsewhere { moved_to_trash: false, by: "PC".into() });
+    assert!(cel.dir().join("Q&A.tex").exists());
+    assert!(format::load_state(&cel.dir()).unwrap().unsynced_after_delete);
+}
+
+#[tokio::test]
+async fn borrado_con_local_igual_al_ultimo_commit_va_a_la_papelera() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    // El PC sube un cambio y borra; el celular sigue en la versión vieja (su base), pero
+    // su estado local es justo el `last_commit` de la marca.
+    pc.escribir("main.tex", "nuevo
+");
+    pc.sync(&t).await;
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
+    cel.escribir("main.tex", "nuevo
+");
+    assert_eq!(
+        cel.sync(&t).await,
+        Outcome::DeletedElsewhere { moved_to_trash: true, by: "PC".into() }
+    );
+    assert!(!cel.dir().exists());
+}
+
+#[tokio::test]
 async fn list_remote_marca_los_borrados() {
     let b = MemBackend::new();
     let t = destino(&b);
