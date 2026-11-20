@@ -9,6 +9,7 @@ import { h } from "../dom";
 import { icons } from "../icons";
 import { askConfirm } from "../ui";
 import { PROVIDERS, credsFrom, providerById, type Provider } from "./providers";
+import { listsSignature } from "./signature";
 
 const INTERVALS = [5, 15, 30, 60];
 const POLL_MS = 3000;
@@ -70,6 +71,19 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
   const projList = h("div", { class: "cloud-projs" });
 
   const fail = (e: unknown) => { err.textContent = (e as Error).message; };
+  /** Acciones en curso sobre las listas: mientras haya alguna, el refresco no las reconstruye. */
+  let inFlight = 0;
+  /** Firma de lo último pintado en las listas. */
+  let lastSig = "";
+  /** Ejecuta una acción de una fila: desactiva su control, y al terminar repinta. */
+  const act = async (el: HTMLButtonElement | HTMLInputElement, run: () => Promise<void>) => {
+    el.disabled = true;
+    inFlight++;
+    err.textContent = "";
+    try { await run(); } catch (e) { fail(e); } finally { inFlight--; }
+    el.disabled = false;
+    paint();
+  };
   const settings = () => data?.settings;
   const dests = () => settings()?.destinations ?? [];
 
@@ -89,21 +103,15 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
   const destRow = (d: CloudDestination) => {
     const p = providerById(d.provider);
     const st = data?.status.destinations.find((x) => x.id === d.id);
-    const nProj = data?.backed_up.length ?? 0;
     const t = tested.get(d.id);
-    if (t && Date.now() - t.at > TESTED_MS) tested.delete(d.id);
     let line: HTMLElement;
-    if (t && tested.has(d.id)) line = h("span", { class: `cloud-state ${t.ok ? "ok" : "error"}` }, t.text);
+    if (t) line = h("span", { class: `cloud-state ${t.ok ? "ok" : "error"}` }, t.text);
     else if (st?.error) line = h("span", { class: "cloud-state error" }, `Error: ${st.error}`);
-    else if (st?.last_ok) line = h("span", { class: "cloud-state ok" }, `Último respaldo ${ago(st.last_ok)} · ${plural(nProj, "proyecto", "proyectos")}`);
+    else if (st?.last_ok) line = h("span", { class: "cloud-state ok" }, `Último respaldo ${ago(st.last_ok)}`);
     else line = h("span", { class: "cloud-state muted" }, "Pendiente: aún no se ha respaldado nada aquí");
-    const busy = (b: HTMLButtonElement, run: () => Promise<void>) => async () => {
-      b.disabled = true;
-      err.textContent = "";
-      try { await run(); } catch (e) { fail(e); }
-      b.disabled = false;
-    };
-    const probar = h("button", { class: "btn small" }, "Probar") as HTMLButtonElement;
+    const busy = (b: HTMLButtonElement, run: () => Promise<void>) => () => void act(b, run);
+    const key = (k: string) => `d:${d.id}:${k}`;
+    const probar = h("button", { class: "btn small", "data-key": key("probar") }, "Probar") as HTMLButtonElement;
     probar.addEventListener("click", busy(probar, async () => {
       probar.textContent = "Probando…";
       try {
@@ -112,11 +120,10 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
       } catch (e) {
         tested.set(d.id, { ok: false, text: (e as Error).message, at: Date.now() });
       }
-      paint();
     }));
-    const principal = h("button", { class: "btn small", title: "Del destino principal se traen los cambios de otros equipos" }, "Principal") as HTMLButtonElement;
+    const principal = h("button", { class: "btn small", "data-key": key("principal"), title: "Del destino principal se traen los cambios de otros equipos" }, "Principal") as HTMLButtonElement;
     principal.addEventListener("click", busy(principal, async () => { await setPrimaryDestination(d.id); await refresh(); }));
-    const quitar = h("button", { class: "btn small danger" }, "Quitar") as HTMLButtonElement;
+    const quitar = h("button", { class: "btn small danger", "data-key": key("quitar") }, "Quitar") as HTMLButtonElement;
     quitar.addEventListener("click", busy(quitar, async () => {
       const ok = await askConfirm(`¿Quitar «${d.label}»?`,
         "Tinta dejará de respaldar en este destino y olvidará sus claves. Lo que ya está en la nube no se borra.", "Quitar", true);
@@ -211,11 +218,11 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
   // ── Cuándo respaldar ──
   const modeSeg = h("div", { class: "segmented", role: "group", "aria-label": "Cuándo respaldar" });
   const intervalSel = h("select", { class: "field cloud-interval", "aria-label": "Cada cuántos minutos" },
-    ...INTERVALS.map((n) => h("option", { value: String(n) }, `cada ${n} min`))) as HTMLSelectElement;
+    ...INTERVALS.map((n) => h("option", { value: String(n) }, n === 60 ? "1 hora" : `${n} min`))) as HTMLSelectElement;
   const syncBox = h("input", { type: "checkbox" }) as HTMLInputElement;
   const deviceLine = h("p", { class: "cloud-hint" });
   const backupBtn = h("button", { class: "btn primary" }, icons.upload(), "Respaldar ahora") as HTMLButtonElement;
-  const MODES: [CloudMode, string][] = [["save", "Al guardar"], ["interval", "Cada N min"], ["manual", "Solo manual"]];
+  const MODES: [CloudMode, string][] = [["save", "Al guardar"], ["interval", "Cada…"], ["manual", "Solo manual"]];
   modeSeg.append(...MODES.map(([m, label]) => h("button", { type: "button", class: "seg", "data-m": m, onclick: () => void schedule({ mode: m }) }, label)));
   const schedule = async (patch: { mode?: CloudMode; interval_min?: number; sync?: boolean }) => {
     const s = settings();
@@ -242,7 +249,6 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
       const m = (b as HTMLElement).dataset.m as CloudMode;
       b.classList.toggle("on", m === s.mode);
       b.setAttribute("aria-pressed", String(m === s.mode));
-      if (m === "interval") b.textContent = `Cada ${s.interval_min} min`;
     }
     intervalSel.hidden = s.mode !== "interval";
     if (document.activeElement !== intervalSel) intervalSel.value = String(INTERVALS.includes(s.interval_min) ? s.interval_min : 30);
@@ -260,25 +266,18 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
     const st = data?.status.projects[name];
     const excluded = s.excluded.includes(name);
     const { text, tone } = projectState(st, excluded);
-    const box = h("input", { type: "checkbox", checked: excluded }) as HTMLInputElement;
-    box.addEventListener("change", async () => {
-      box.disabled = true;
-      err.textContent = "";
-      try { await setCloudExcluded(name, box.checked); await refresh(); } catch (e) { fail(e); box.checked = !box.checked; }
-      box.disabled = false;
-    });
+    const box = h("input", { type: "checkbox", checked: excluded, "data-key": `p:${name}:excluir` }) as HTMLInputElement;
+    box.addEventListener("change", () => void act(box, async () => {
+      try { await setCloudExcluded(name, box.checked); await refresh(); } catch (e) { box.checked = !box.checked; throw e; }
+    }));
     const skipped = !excluded ? st?.skipped ?? [] : [];
     const actions: HTMLElement[] = [];
     if (!excluded && st?.state === "conflict") {
       actions.push(h("a", { class: "btn small", href: `/nube/conflictos/${encodeURIComponent(name)}` }, "Ver conflictos"));
     }
     if (!excluded && st?.state === "deleted_elsewhere" && !st.moved_to_trash) {
-      const again = h("button", { class: "btn small", title: "Se respalda otra vez como un proyecto nuevo en la nube" }, "Volver a respaldar") as HTMLButtonElement;
-      again.addEventListener("click", async () => {
-        again.disabled = true;
-        err.textContent = "";
-        try { await backUpAgain(name); await refresh(); } catch (e) { fail(e); again.disabled = false; }
-      });
+      const again = h("button", { class: "btn small", "data-key": `p:${name}:otra-vez`, title: "Se respalda otra vez como un proyecto nuevo en la nube" }, "Volver a respaldar") as HTMLButtonElement;
+      again.addEventListener("click", () => void act(again, async () => { await backUpAgain(name); await refresh(); }));
       actions.push(again);
     }
     return h("div", { class: "cloud-proj" },
@@ -292,17 +291,11 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
         h("label", { class: "cloud-check small" }, box, h("span", {}, "No respaldar este proyecto"))));
   };
   const remoteRow = (r: RemoteProject) => {
-    const btn = h("button", { class: "btn small" }, icons.download(), "Descargar") as HTMLButtonElement;
-    btn.addEventListener("click", async () => {
-      btn.disabled = true;
-      err.textContent = "";
-      try {
-        const name = await downloadRemoteProject(r.id);
-        await reloadRemotes();
-        await refresh();
-        location.href = `/p/${encodeURIComponent(name)}`;
-      } catch (e) { fail(e); btn.disabled = false; }
-    });
+    const btn = h("button", { class: "btn small", "data-key": `r:${r.id}:descargar` }, icons.download(), "Descargar") as HTMLButtonElement;
+    btn.addEventListener("click", () => void act(btn, async () => {
+      const name = await downloadRemoteProject(r.id);
+      location.href = `/p/${encodeURIComponent(name)}`;
+    }));
     return h("div", { class: "cloud-proj" },
       h("div", { class: "cloud-proj-info" },
         h("span", { class: "cloud-proj-name" }, r.name),
@@ -331,12 +324,29 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
     const health = data.error ?? data.status.health;
     alert.hidden = !health;
     alert.textContent = health ? `${health}` : "";
+    paintSchedule();
+    // Durante una acción de una fila no se tocan las listas (su botón sigue desactivado).
+    if (inFlight > 0) return;
     const ds = dests();
-    for (const id of [...tested.keys()]) if (!ds.some((d) => d.id === id)) tested.delete(id);
+    const now = Date.now();
+    for (const [id, t] of [...tested]) if (!ds.some((d) => d.id === id) || now - t.at > TESTED_MS) tested.delete(id);
+    const names = opts.projects();
+    const sig = listsSignature({
+      data, remotes, remotesError, names, now,
+      tested: [...tested].map(([id, t]) => [id, { ok: t.ok, text: t.text }]),
+    });
+    if (sig === lastSig) return;
+    lastSig = sig;
+    // Se reconstruyen: el foco vuelve al mismo control (por su `data-key`) si sigue ahí.
+    const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
+    paintLists(ds, names);
+    if (focused) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+  }
+
+  function paintLists(ds: CloudDestination[], names: string[]) {
+    if (!data) return;
     destList.replaceChildren(...(ds.length ? ds.map(destRow)
       : [h("p", { class: "cloud-empty" }, "Aún no hay ningún destino. Elige un servicio abajo y pega sus claves: los proyectos se guardarán en tu propio almacenamiento.")]));
-    paintSchedule();
-    const names = opts.projects();
     if (!ds.length) {
       projList.replaceChildren(h("p", { class: "cloud-empty" }, "Añade un destino para empezar a respaldar tus proyectos."));
       return;
