@@ -182,13 +182,18 @@ async fn run(
     let unir = ctx.sync || resolution.is_some() || state.conflict;
     let leido: Result<(Option<Deleted>, Vec<Commit>)> = async {
         let marca = remote.deleted(&pid).await?;
+        // Tras un borrado con cambios sin subir se sigue sin sincronizar aunque la marca ya
+        // no se lea: nunca se vuelve a subir a ese id.
+        if marca.is_none() && state.unsynced_after_delete {
+            let d = Deleted { time: 0, device: String::new(), device_name: String::new(), last_commit: None };
+            return Ok((Some(d), Vec::new()));
+        }
         let commits = if unir && marca.is_none() { remote.commits(&pid).await? } else { Vec::new() };
         Ok((marca, commits))
     }
     .await;
     let (commits, principal_caido) = match leido {
-        // Task 8 completa este caso; de momento no se toca nada y no se sube nada.
-        Ok((Some(d), _)) => return Ok(Outcome::DeletedElsewhere { moved_to_trash: false, by: d.device_name }),
+        Ok((Some(d), _)) => return borrado_en_otro_equipo(&dir, name, &mut state, &d, &l0, primary).await,
         Ok((None, c)) => (c, None),
         // Sin poder leer el principal no se une ni se escribe nada, pero los secundarios
         // reciben el estado local (salvo con un conflicto pendiente o al resolver).
@@ -318,6 +323,40 @@ async fn run(
     } else {
         Outcome::UpToDate
     })
+}
+
+/// El proyecto lleva marca de borrado en el principal. Sin cambios sin subir (el estado local
+/// es el `last_commit` de la marca o la base) va a la papelera; si no, no se toca, se deja de
+/// sincronizar y se recuerda en el estado local. Nunca sube nada.
+async fn borrado_en_otro_equipo(
+    dir: &Path,
+    name: &str,
+    state: &mut LocalState,
+    d: &Deleted,
+    l0: &BTreeMap<String, FileRef>,
+    primary: &Target,
+) -> Result<Outcome> {
+    let by = d.device_name.clone();
+    if state.unsynced_after_delete {
+        return Ok(Outcome::DeletedElsewhere { moved_to_trash: false, by });
+    }
+    let mut limpio = &state.base_files == l0;
+    if !limpio
+        && let Some(id) = &d.last_commit
+        // Si el commit ya no está (limpieza), no se puede afirmar que esté limpio.
+        && let Some(bytes) = primary.backend.get(&format::commit_key(&state.project_id, id)).await?
+        && let Ok(c) = serde_json::from_slice::<Commit>(&bytes)
+    {
+        limpio = &c.files == l0;
+    }
+    if limpio {
+        let root = dir.parent().context("El proyecto no tiene carpeta de proyectos")?;
+        crate::projects::trash(root, name)?;
+        return Ok(Outcome::DeletedElsewhere { moved_to_trash: true, by });
+    }
+    state.unsynced_after_delete = true;
+    format::save_state(dir, state)?;
+    Ok(Outcome::DeletedElsewhere { moved_to_trash: false, by })
 }
 
 /// Escribe en el proyecto lo que difiere entre `work` y la instantánea `l0`. Primero reúne

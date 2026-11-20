@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tinta::cloud::engine::{
-    conflicts, download, resolve, sync_project, Ctx, FileConflict, Outcome, Resolution, Target,
+    conflicts, download, list_remote, mark_deleted, resolve, sync_project, Ctx, FileConflict, Outcome, Resolution, Target,
 };
 use tinta::cloud::format::{self, Commit, FileRef};
 use tinta::cloud::merge::Pick;
@@ -430,19 +430,59 @@ async fn dos_destinos_y_uno_caido() {
 }
 
 #[tokio::test]
-async fn marca_de_borrado_no_toca_nada() {
+async fn borrado_en_otro_equipo_va_a_la_papelera() {
     let b = MemBackend::new();
     let t = destino(&b);
-    let pc = Equipo::new("pc", "PC");
-    pc.escribir("main.tex", DIEZ);
-    pc.sync(&t).await;
-    let marca = format::Deleted { time: 1, device: "cel".into(), device_name: "Celular".into(), last_commit: None };
-    b.put(&format::deleted_key(&pc.pid()), serde_json::to_vec(&marca).unwrap()).await.unwrap();
-    pc.escribir("main.tex", "cambio\n");
+    let (pc, cel) = pc_y_cel(&b).await;
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
     let n = b.keys().len();
-    assert_eq!(pc.sync(&t).await, Outcome::DeletedElsewhere { moved_to_trash: false, by: "Celular".into() });
+    assert_eq!(
+        cel.sync(&t).await,
+        Outcome::DeletedElsewhere { moved_to_trash: true, by: "PC".into() }
+    );
+    assert!(!cel.dir().exists());
     assert_eq!(b.keys().len(), n);
-    assert_eq!(pc.leer("main.tex"), "cambio\n");
+}
+
+#[tokio::test]
+async fn borrado_con_cambios_sin_subir_se_conserva() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
+    cel.escribir("main.tex", "cambio
+");
+    let n = b.keys().len();
+    let esperado = Outcome::DeletedElsewhere { moved_to_trash: false, by: "PC".into() };
+    assert_eq!(cel.sync(&t).await, esperado);
+    assert_eq!(cel.leer("main.tex"), "cambio
+");
+    assert!(format::load_state(&cel.dir()).unwrap().unsynced_after_delete);
+    assert_eq!(cel.sync(&t).await, esperado);
+    assert_eq!(b.keys().len(), n, "no se sube nada a ese id");
+    // Tampoco a un secundario, aunque el principal ya no tenga la marca.
+    let b2 = MemBackend::new();
+    let dos = vec![
+        Target { id: "principal".into(), backend: b.clone() },
+        Target { id: "copia".into(), backend: b2.clone() },
+    ];
+    assert_eq!(cel.sync(&dos).await, esperado);
+    assert!(b2.keys().is_empty());
+}
+
+#[tokio::test]
+async fn list_remote_marca_los_borrados() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, _cel) = pc_y_cel(&b).await;
+    let antes = list_remote(&pc.ctx(&t)).await.unwrap();
+    assert_eq!(antes.len(), 1);
+    assert!(!antes[0].deleted);
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
+    let despues = list_remote(&pc.ctx(&t)).await.unwrap();
+    assert_eq!(despues.len(), 1);
+    assert!(despues[0].deleted);
+    assert_eq!(despues[0].name, "tesis");
 }
 
 #[tokio::test]
