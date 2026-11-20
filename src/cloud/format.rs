@@ -1,0 +1,361 @@
+//! Formato de los datos en la nube, estado local por proyecto e instantánea del proyecto.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+
+use super::util::sha256_hex;
+use crate::paths::validate_rel_path;
+use crate::projects::INTERNAL_DIR;
+
+pub const PREFIX: &str = "tinta/";
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct FileRef {
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Commit {
+    pub id: String,
+    pub parents: Vec<String>,
+    pub name: String,
+    pub device: String,
+    pub device_name: String,
+    /// Segundos UNIX.
+    pub time: u64,
+    pub files: BTreeMap<String, FileRef>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Deleted {
+    pub time: u64,
+    pub device: String,
+    pub device_name: String,
+    pub last_commit: Option<String>,
+}
+
+pub fn object_key(sha: &str) -> String {
+    format!("{PREFIX}objetos/{sha}")
+}
+
+pub fn commit_key(project: &str, id: &str) -> String {
+    format!("{PREFIX}proyectos/{project}/{id}.json")
+}
+
+pub fn deleted_key(project: &str) -> String {
+    format!("{PREFIX}proyectos/{project}/borrado.json")
+}
+
+/// `<time en 10 dígitos>-<dispositivo>-<8 hex del hash de los archivos>`.
+pub fn new_commit_id(time: u64, device: &str, files: &BTreeMap<String, FileRef>) -> String {
+    let json = serde_json::to_vec(files).unwrap_or_default();
+    format!("{time:010}-{device}-{}", &sha256_hex(&json)[..8])
+}
+
+fn is_sha(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Rechaza rutas peligrosas o huellas mal formadas (los commits vienen de la nube).
+pub fn validate_commit(c: &Commit) -> Result<()> {
+    for (ruta, f) in &c.files {
+        if validate_rel_path(ruta).is_err() || ruta.split('/').any(|p| p.starts_with('.')) {
+            bail!("El commit contiene una ruta no válida: «{ruta}»");
+        }
+        if !is_sha(&f.sha256) {
+            bail!("El commit contiene una huella no válida para «{ruta}»");
+        }
+    }
+    Ok(())
+}
+
+/// Commits que ningún otro commit del conjunto tiene como padre, ordenados por `time` (y `id`).
+pub fn heads(commits: &[Commit]) -> Vec<&Commit> {
+    let padres: HashSet<&str> = commits.iter().flat_map(|c| c.parents.iter().map(String::as_str)).collect();
+    let mut v: Vec<&Commit> = commits.iter().filter(|c| !padres.contains(c.id.as_str())).collect();
+    v.sort_by(|a, b| a.time.cmp(&b.time).then_with(|| a.id.cmp(&b.id)));
+    v
+}
+
+fn by_id(commits: &[Commit]) -> HashMap<&str, &Commit> {
+    commits.iter().map(|c| (c.id.as_str(), c)).collect()
+}
+
+/// Ids que son `id` o ancestros suyos dentro de `por_id`.
+fn ancestors(por_id: &HashMap<&str, &Commit>, id: &str) -> HashSet<String> {
+    let mut vistos = HashSet::new();
+    let mut pila = vec![id.to_string()];
+    while let Some(x) = pila.pop() {
+        if !vistos.insert(x.clone()) {
+            continue;
+        }
+        if let Some(c) = por_id.get(x.as_str()) {
+            pila.extend(c.parents.iter().cloned());
+        }
+    }
+    vistos
+}
+
+fn common_ancestor_in<'a>(por_id: &HashMap<&str, &'a Commit>, a: &str, b: &str) -> Option<&'a Commit> {
+    let (sa, sb) = (ancestors(por_id, a), ancestors(por_id, b));
+    sa.intersection(&sb)
+        .filter_map(|id| por_id.get(id.as_str()).copied())
+        .max_by(|x, y| x.time.cmp(&y.time).then_with(|| x.id.cmp(&y.id)))
+}
+
+/// El ancestro común (o uno de los dos si es ancestro del otro) más reciente por `time`.
+pub fn common_ancestor<'a>(commits: &'a [Commit], a: &str, b: &str) -> Option<&'a Commit> {
+    common_ancestor_in(&by_id(commits), a, b)
+}
+
+/// Ids que se conservan: los `keep` más recientes, las cabezas, los ancestros comunes de
+/// cada par de cabezas y los `protected` (bases de los destinos).
+pub fn to_keep(commits: &[Commit], keep: usize, protected: &[String]) -> HashSet<String> {
+    let mut out: HashSet<String> = protected.iter().cloned().collect();
+    let mut orden: Vec<&Commit> = commits.iter().collect();
+    orden.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| b.id.cmp(&a.id)));
+    out.extend(orden.iter().take(keep).map(|c| c.id.clone()));
+    let hs = heads(commits);
+    out.extend(hs.iter().map(|c| c.id.clone()));
+    let por_id = by_id(commits);
+    for (i, a) in hs.iter().enumerate() {
+        for b in &hs[i + 1..] {
+            if let Some(c) = common_ancestor_in(&por_id, &a.id, &b.id) {
+                out.insert(c.id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Estado local: `<proyecto>/.tinta/nube.json`.
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct LocalState {
+    #[serde(default)]
+    pub project_id: String,
+    /// Destino -> commit base.
+    #[serde(default)]
+    pub bases: BTreeMap<String, String>,
+    /// Archivos de la base del destino principal.
+    #[serde(default)]
+    pub base_files: BTreeMap<String, FileRef>,
+    #[serde(default)]
+    pub conflict: bool,
+    #[serde(default)]
+    pub unsynced_after_delete: bool,
+}
+
+fn state_path(project: &Path) -> PathBuf {
+    project.join(INTERNAL_DIR).join("nube.json")
+}
+
+/// Lee el estado; si falta o está dañado devuelve el de por defecto. Crea `project_id`
+/// (16 hex) si no lo hay, sin guardarlo.
+pub fn load_state(project: &Path) -> LocalState {
+    let mut s: LocalState =
+        std::fs::read(state_path(project)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if s.project_id.is_empty() {
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).expect("el generador aleatorio del sistema no está disponible");
+        s.project_id = super::util::hex(&b);
+    }
+    s
+}
+
+/// Escribe de forma atómica (archivo temporal + renombrar).
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut nombre = path.file_name().unwrap_or_default().to_os_string();
+    nombre.push(".tmp");
+    let tmp = path.with_file_name(nombre);
+    std::fs::write(&tmp, data)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+pub fn save_state(project: &Path, s: &LocalState) -> Result<()> {
+    write_atomic(&state_path(project), &serde_json::to_vec_pretty(s)?)
+}
+
+fn base_dir(project: &Path) -> PathBuf {
+    project.join(INTERNAL_DIR).join("nube").join("base")
+}
+
+pub fn save_base_text(project: &Path, sha: &str, data: &[u8]) -> Result<()> {
+    if !is_sha(sha) {
+        bail!("Huella no válida");
+    }
+    write_atomic(&base_dir(project).join(sha), data)
+}
+
+pub fn read_base_text(project: &Path, sha: &str) -> Option<Vec<u8>> {
+    if !is_sha(sha) {
+        return None;
+    }
+    std::fs::read(base_dir(project).join(sha)).ok()
+}
+
+/// Borra los textos base cuya huella no está en `keep`.
+pub fn prune_base_texts(project: &Path, keep: &HashSet<String>) {
+    let Ok(rd) = std::fs::read_dir(base_dir(project)) else { return };
+    for e in rd.flatten() {
+        if !keep.contains(e.file_name().to_string_lossy().as_ref()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Instantánea del proyecto: ruta relativa (con `/`) -> (huella, ruta en disco). Excluye
+/// ocultos y no sigue enlaces simbólicos. Omite nombres que no superan `validate_rel_path`.
+pub fn scan(project: &Path) -> Result<BTreeMap<String, (FileRef, PathBuf)>> {
+    let mut out = BTreeMap::new();
+    scan_dir(project, "", &mut out)?;
+    Ok(out)
+}
+
+fn scan_dir(dir: &Path, rel: &str, out: &mut BTreeMap<String, (FileRef, PathBuf)>) -> Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let ruta = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        let path = e.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.is_dir() {
+            scan_dir(&path, &ruta, out)?;
+        } else if meta.is_file() {
+            if validate_rel_path(&ruta).is_err() {
+                continue;
+            }
+            let data = std::fs::read(&path)?;
+            out.insert(ruta, (FileRef { sha256: sha256_hex(&data), size: data.len() as u64 }, path));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit(id: &str, parents: &[&str], time: u64) -> Commit {
+        Commit {
+            id: id.into(),
+            parents: parents.iter().map(|s| s.to_string()).collect(),
+            name: "p".into(),
+            device: "d".into(),
+            device_name: "D".into(),
+            time,
+            files: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn scan_excluye_ocultos_y_tinta() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        for (r, c) in [("main.tex", "hola"), ("fig/a.png", "xyz"), (".tinta/build/x.pdf", "pdf"), (".git/HEAD", "ref")] {
+            let f = p.join(r);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, c).unwrap();
+        }
+        let s = scan(p).unwrap();
+        assert_eq!(s.keys().collect::<Vec<_>>(), ["fig/a.png", "main.tex"]);
+        let (r, ruta) = &s["main.tex"];
+        assert_eq!(r.sha256, sha256_hex(b"hola"));
+        assert_eq!(r.size, 4);
+        assert_eq!(ruta, &p.join("main.tex"));
+    }
+
+    #[test]
+    fn validate_commit_rechaza_rutas_peligrosas() {
+        let sha = "a".repeat(64);
+        let con = |ruta: &str, sha: &str| {
+            let mut c = commit("x", &[], 1);
+            c.files.insert(ruta.into(), FileRef { sha256: sha.into(), size: 1 });
+            validate_commit(&c)
+        };
+        for r in ["../x", "C:/x", "/x", ".tinta/x", "a/../../b", "a\\b"] {
+            assert!(con(r, &sha).is_err(), "{r}");
+        }
+        assert!(con("cap/intro.tex", &sha).is_ok());
+        assert!(con("cap/intro.tex", "abc").is_err());
+        assert!(con("cap/intro.tex", &"G".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn heads_y_ancestro_comun() {
+        let cs = vec![
+            commit("A", &[], 1),
+            commit("B", &["A"], 2),
+            commit("C", &["A"], 3),
+            commit("D", &["B", "C"], 4),
+            commit("E", &["A"], 5),
+        ];
+        let ids: Vec<&str> = heads(&cs).iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["D", "E"]);
+        assert_eq!(common_ancestor(&cs, "D", "E").unwrap().id, "A");
+        assert_eq!(common_ancestor(&cs, "B", "C").unwrap().id, "A");
+        assert_eq!(common_ancestor(&cs, "B", "D").unwrap().id, "B");
+        assert!(common_ancestor(&cs, "B", "Z").is_none());
+    }
+
+    #[test]
+    fn to_keep_protege_ancestros_de_cabezas() {
+        let mut cs = vec![commit("c01", &[], 1)];
+        for i in 2..=25u64 {
+            let padre = format!("c{:02}", i - 1);
+            cs.push(commit(&format!("c{i:02}"), &[padre.as_str()], i));
+        }
+        cs.push(commit("rama", &["c02"], 3));
+        let k = to_keep(&cs, 20, &[]);
+        assert!(k.contains("c02"));
+        assert!(k.contains("rama") && k.contains("c25"));
+        assert!(!k.contains("c01") && !k.contains("c03"));
+        assert!(to_keep(&cs, 20, &["c01".to_string()]).contains("c01"));
+    }
+
+    #[test]
+    fn new_commit_id_es_ordenable() {
+        let f = BTreeMap::new();
+        let a = new_commit_id(999_999_999, "dev", &f);
+        let b = new_commit_id(1_000_000_000, "dev", &f);
+        assert!(a < b);
+        assert_eq!(a.len(), 10 + 1 + 3 + 1 + 8);
+    }
+
+    #[test]
+    fn estado_y_textos_base_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let s = load_state(p);
+        assert_eq!(s.project_id.len(), 16);
+        assert!(!state_path(p).exists());
+        let mut s2 = s.clone();
+        s2.bases.insert("d1".into(), "c1".into());
+        save_state(p, &s2).unwrap();
+        let l = load_state(p);
+        assert_eq!(l.project_id, s.project_id);
+        assert_eq!(l.bases["d1"], "c1");
+        let sha = sha256_hex(b"t");
+        let otro = sha256_hex(b"u");
+        save_base_text(p, &sha, b"t").unwrap();
+        save_base_text(p, &otro, b"u").unwrap();
+        assert_eq!(read_base_text(p, &sha).unwrap(), b"t");
+        prune_base_texts(p, &HashSet::from([sha.clone()]));
+        assert!(read_base_text(p, &otro).is_none());
+        assert!(read_base_text(p, &sha).is_some());
+        assert!(read_base_text(p, "../x").is_none());
+    }
+}
