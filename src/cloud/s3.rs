@@ -75,16 +75,7 @@ pub fn sign(
     let firmadas = cabs.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(";");
 
     let ruta = if url.path().is_empty() { "/" } else { url.path() };
-    // La consulta ya viene codificada: se ordena por nombre y valor.
-    let mut pares: Vec<(&str, &str)> = url
-        .query()
-        .unwrap_or("")
-        .split('&')
-        .filter(|p| !p.is_empty())
-        .map(|p| p.split_once('=').unwrap_or((p, "")))
-        .collect();
-    pares.sort();
-    let consulta = pares.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&");
+    let consulta = consulta_canonica(url);
 
     let canonica = format!("{method}\n{ruta}\n{consulta}\n{canon_cabs}\n{firmadas}\n{payload_sha}");
     let alcance = format!("{dia}/{}/s3/aws4_request", cfg.region);
@@ -99,6 +90,30 @@ pub fn sign(
         "AWS4-HMAC-SHA256 Credential={}/{alcance},SignedHeaders={firmadas},Signature={firma}",
         cfg.access_key
     )
+}
+
+/// La consulta ya viene codificada: se ordena por nombre y valor.
+fn consulta_canonica(url: &reqwest::Url) -> String {
+    let mut pares: Vec<(&str, &str)> = url
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split_once('=').unwrap_or((p, "")))
+        .collect();
+    pares.sort();
+    pares.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&")
+}
+
+/// URL en estilo path con la clave y la consulta codificadas como pide SigV4.
+fn url_de(endpoint: &str, bucket: &str, key: &str, query: &[(&str, &str)]) -> String {
+    let mut url = format!("{endpoint}/{}/{}", aws_encode(bucket, false), aws_encode(key, true));
+    if !query.is_empty() {
+        let q: Vec<String> =
+            query.iter().map(|(k, v)| format!("{}={}", aws_encode(k, false), aws_encode(v, false))).collect();
+        url = format!("{url}?{}", q.join("&"));
+    }
+    url
 }
 
 pub struct S3Backend {
@@ -128,17 +143,7 @@ impl S3Backend {
         query: &[(&str, &str)],
         body: Vec<u8>,
     ) -> anyhow::Result<reqwest::Response> {
-        let mut url = format!(
-            "{}/{}/{}",
-            self.cfg.endpoint,
-            aws_encode(&self.cfg.bucket, false),
-            aws_encode(key, true)
-        );
-        if !query.is_empty() {
-            let q: Vec<String> =
-                query.iter().map(|(k, v)| format!("{}={}", aws_encode(k, false), aws_encode(v, false))).collect();
-            url = format!("{url}?{}", q.join("&"));
-        }
+        let url = url_de(&self.cfg.endpoint, &self.cfg.bucket, key, query);
         let url = reqwest::Url::parse(&url)
             .map_err(|_| anyhow::anyhow!("La dirección del almacenamiento no es válida"))?;
         let ahora = SystemTime::now();
@@ -258,9 +263,14 @@ impl Backend for S3Backend {
                 claves.extend(re.captures_iter(&xml).map(|c| unescape_xml(&c[1])));
                 let truncada = xml_tag(&xml, "IsTruncated").is_some_and(|t| t.trim() == "true");
                 token = xml_tag(&xml, "NextContinuationToken");
-                if !truncada || token.is_none() {
+                if !truncada {
                     break;
                 }
+                // Una lista parcial dada por completa podría llevar a borrar datos vivos.
+                anyhow::ensure!(
+                    token.is_some(),
+                    "Respuesta de S3 incompleta: la lista sigue pero no trae continuación"
+                );
             }
             Ok(claves)
         })
@@ -317,6 +327,33 @@ mod tests {
         let vacio = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         let auth = sign("GET", &url, &[], vacio, &cfg_aws(), UNIX_EPOCH + Duration::from_secs(1369353600));
         assert!(auth.ends_with("Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"), "{auth}");
+    }
+
+    #[test]
+    fn la_url_y_la_consulta_codifican_claves_raras() {
+        let u = url_de(
+            "http://h:9",
+            "bkt",
+            "tinta/a&b ñ",
+            &[("list-type", "2"), ("continuation-token", "a+b/c=="), ("prefix", "tinta/")],
+        );
+        assert_eq!(
+            u,
+            "http://h:9/bkt/tinta/a%26b%20%C3%B1?list-type=2&continuation-token=a%2Bb%2Fc%3D%3D&prefix=tinta%2F"
+        );
+        let url = reqwest::Url::parse(&u).unwrap();
+        assert_eq!(url.path(), "/bkt/tinta/a%26b%20%C3%B1");
+        assert_eq!(consulta_canonica(&url), "continuation-token=a%2Bb%2Fc%3D%3D&list-type=2&prefix=tinta%2F");
+    }
+
+    #[test]
+    fn la_firma_depende_de_la_clave_y_del_token() {
+        let t = UNIX_EPOCH + Duration::from_secs(1369353600);
+        let f = |u: &str| sign("GET", &reqwest::Url::parse(u).unwrap(), &[], "x", &cfg_aws(), t);
+        let base = f("http://h/bkt/tinta/a%26b%20%C3%B1?continuation-token=a%2Bb%2Fc%3D");
+        assert_eq!(base, f("http://h/bkt/tinta/a%26b%20%C3%B1?continuation-token=a%2Bb%2Fc%3D"));
+        assert_ne!(base, f("http://h/bkt/tinta/a%26b%20%C3%B2?continuation-token=a%2Bb%2Fc%3D"));
+        assert_ne!(base, f("http://h/bkt/tinta/a%26b%20%C3%B1?continuation-token=a%2Bb%2Fc%3F"));
     }
 
     #[test]

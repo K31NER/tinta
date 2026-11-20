@@ -142,3 +142,16 @@ async fn s3_errores_sin_url_ni_secretos() {
 async fn s3_rechaza_http_remoto() {
     assert!(S3Backend::new(cfg("http://ejemplo.com".into())).is_err());
 }
+
+#[tokio::test]
+async fn s3_lista_truncada_sin_token_es_error() {
+    let app = Router::new().fallback(|| async {
+        "<ListBucketResult><Contents><Key>tinta/a</Key></Contents><IsTruncated>true</IsTruncated></ListBucketResult>"
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let b = S3Backend::new(cfg(format!("http://{addr}"))).unwrap();
+    let e = b.list("tinta/").await.unwrap_err().to_string();
+    assert!(e.contains("incompleta"), "{e}");
+}
