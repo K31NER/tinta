@@ -191,3 +191,38 @@ async fn webdav_list_falla_si_una_subcarpeta_falla() {
     let e = b.list("tinta/").await.unwrap_err().to_string();
     assert!(e.contains("WebDAV respondió 500"), "{e}");
 }
+
+async fn servidor_fijo(xml: &'static str) -> String {
+    let app = Router::new().fallback(move || async move { (StatusCode::MULTI_STATUS, xml).into_response() });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    format!("http://{addr}/dav/")
+}
+
+#[tokio::test]
+async fn webdav_list_acepta_colecciones_sin_barra_final() {
+    // La base (`/dav`) y la carpeta (`/dav/tinta`) llegan sin barra final.
+    let url = servidor_fijo(
+        "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/dav/tinta</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/dav/tinta/a.json</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response></d:multistatus>",
+    )
+    .await;
+    let b = WebDavBackend::new(cfg(url.clone(), "p")).unwrap();
+    assert_eq!(b.list("tinta/").await.unwrap(), vec!["tinta/a.json"]);
+    let url = servidor_fijo(
+        "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/dav</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/dav/x.json</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response></d:multistatus>",
+    )
+    .await;
+    let b = WebDavBackend::new(cfg(url, "p")).unwrap();
+    assert_eq!(b.list("").await.unwrap(), vec!["x.json"]);
+}
+
+#[tokio::test]
+async fn webdav_list_falla_si_una_entrada_no_trae_href() {
+    let url = servidor_fijo(
+        "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:propstat><d:prop/></d:propstat></d:response></d:multistatus>",
+    )
+    .await;
+    let b = WebDavBackend::new(cfg(url, "p")).unwrap();
+    assert!(b.list("tinta/").await.unwrap_err().to_string().contains("incompleta"));
+}

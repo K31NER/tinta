@@ -116,7 +116,9 @@ impl WebDavBackend {
         let mut entradas = Vec::new();
         for c in re_resp.captures_iter(&xml) {
             let bloque = &c[1];
-            let Some(h) = re_href.captures(bloque) else { continue };
+            let Some(h) = re_href.captures(bloque) else {
+                anyhow::bail!("Respuesta de WebDAV incompleta: una entrada no trae ruta");
+            };
             let href = unescape_xml(h[1].trim());
             // El href puede ser una URL completa o solo la ruta.
             let ruta = match reqwest::Url::parse(&href) {
@@ -124,7 +126,9 @@ impl WebDavBackend {
                 Err(_) => href.split(['?', '#']).next().unwrap_or("").to_string(),
             };
             let ruta = percent_decode_str(&ruta).decode_utf8_lossy().into_owned();
-            let Some(rel) = ruta.strip_prefix(&ruta_base) else {
+            // La propia base puede venir sin la barra final.
+            let rel = if format!("{ruta}/") == ruta_base { Some("") } else { ruta.strip_prefix(&ruta_base) };
+            let Some(rel) = rel else {
                 anyhow::bail!("Respuesta de WebDAV inesperada: una ruta queda fuera de la carpeta del respaldo");
             };
             let es_col = re_col.is_match(bloque);
@@ -239,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn debug_no_muestra_la_clave() {
+    fn debug_no_muestra_la_contraseña() {
         let c = WebDavConfig { url: "https://x/".into(), user: "u".into(), password: "SECRETO".into() };
         let d = format!("{c:?}");
         assert!(!d.contains("SECRETO") && d.contains("***"));
