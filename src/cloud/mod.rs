@@ -8,3 +8,4 @@ pub mod s3;
 pub mod util;
 pub mod webdav;
 pub mod config;
+pub mod merge;
