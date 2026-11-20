@@ -1,0 +1,356 @@
+//! Configuración de la nube (`nube.json`): destinos con credenciales, horario y exclusiones.
+//! Se guarda junto a `ajustes.json`, con permisos privados.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::backend::Backend;
+use super::s3::{S3Backend, S3Config};
+use super::webdav::{WebDavBackend, WebDavConfig};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Creds {
+    S3(S3Config),
+    Webdav(WebDavConfig),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Destination {
+    pub id: String,
+    /// "b2", "r2", "s3", "wasabi", "s3-otro", "koofr", "nextcloud", "webdav-otro".
+    pub provider: String,
+    pub label: String,
+    pub primary: bool,
+    pub creds: Creds,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Save,
+    Interval,
+    #[default]
+    Manual,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct CloudSettings {
+    pub destinations: Vec<Destination>,
+    pub mode: Mode,
+    pub interval_min: u32,
+    pub sync: bool,
+    pub device_id: String,
+    pub device_name: String,
+    /// Ids de proyecto que no se bajan solos.
+    pub ignored: Vec<String>,
+    /// Nombres de proyecto marcados «No respaldar» en este equipo.
+    pub excluded: Vec<String>,
+}
+
+impl Default for CloudSettings {
+    fn default() -> Self {
+        Self {
+            destinations: Vec::new(),
+            mode: Mode::Manual,
+            interval_min: 30,
+            sync: false,
+            device_id: String::new(),
+            device_name: String::new(),
+            ignored: Vec::new(),
+            excluded: Vec::new(),
+        }
+    }
+}
+
+/// Últimos 4 caracteres (menos si es más corto).
+fn hint(secret: &str) -> String {
+    let c: Vec<char> = secret.chars().collect();
+    c[c.len().saturating_sub(4)..].iter().collect()
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).expect("el generador aleatorio del sistema no está disponible");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn device_name() -> String {
+    ["COMPUTERNAME", "HOSTNAME", "hostname"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .map(|v| v.trim().to_string())
+        .find(|v| !v.is_empty())
+        .unwrap_or_else(|| "Este equipo".to_string())
+}
+
+impl CloudSettings {
+    /// Vista sin secretos para la interfaz.
+    pub fn public(&self) -> Value {
+        let dests: Vec<Value> = self
+            .destinations
+            .iter()
+            .map(|d| {
+                let (kind, summary, h) = match &d.creds {
+                    Creds::S3(c) => ("s3", c.bucket.clone(), hint(&c.secret_key)),
+                    Creds::Webdav(c) => ("webdav", c.user.clone(), hint(&c.password)),
+                };
+                json!({
+                    "id": d.id, "provider": d.provider, "label": d.label, "primary": d.primary,
+                    "kind": kind, "summary": summary, "hint": h,
+                })
+            })
+            .collect();
+        json!({
+            "destinations": dests,
+            "mode": self.mode,
+            "interval_min": self.interval_min,
+            "sync": self.sync,
+            "device_id": self.device_id,
+            "device_name": self.device_name,
+            "ignored": self.ignored,
+            "excluded": self.excluded,
+        })
+    }
+
+    /// Construye el backend del destino (valida URL y credenciales).
+    pub fn backend(d: &Destination) -> Result<Arc<dyn Backend>> {
+        Ok(match &d.creds {
+            Creds::S3(c) => Arc::new(S3Backend::new(c.clone())?),
+            Creds::Webdav(c) => Arc::new(WebDavBackend::new(c.clone())?),
+        })
+    }
+}
+
+pub struct CloudStore {
+    path: PathBuf,
+    lock: Mutex<()>,
+}
+
+impl CloudStore {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, lock: Mutex::new(()) }
+    }
+
+    fn read(&self) -> CloudSettings {
+        std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn write(&self, s: &CloudSettings) -> Result<()> {
+        crate::ai::save_private(&self.path, &serde_json::to_vec_pretty(s)?)
+    }
+
+    /// Carga la configuración; la primera vez crea el id y el nombre del equipo y los guarda.
+    pub fn load(&self) -> CloudSettings {
+        let _g = self.lock.lock().unwrap();
+        self.load_locked()
+    }
+
+    fn load_locked(&self) -> CloudSettings {
+        let mut s = self.read();
+        if s.device_id.is_empty() || s.device_name.is_empty() {
+            if s.device_id.is_empty() {
+                s.device_id = random_hex(8);
+            }
+            if s.device_name.is_empty() {
+                s.device_name = device_name();
+            }
+            let _ = self.write(&s);
+        }
+        s
+    }
+
+    fn modify(&self, f: impl FnOnce(&mut CloudSettings) -> Result<()>) -> Result<CloudSettings> {
+        let _g = self.lock.lock().unwrap();
+        let mut s = self.load_locked();
+        f(&mut s)?;
+        self.write(&s)?;
+        Ok(s)
+    }
+
+    pub fn add(&self, mut d: Destination) -> Result<CloudSettings> {
+        if d.id.trim().is_empty() {
+            d.id = random_hex(6);
+        }
+        CloudSettings::backend(&d)?;
+        self.modify(|s| {
+            if s.destinations.iter().any(|x| x.id == d.id) {
+                bail!("ya existe un destino con ese id");
+            }
+            d.primary = s.destinations.is_empty();
+            s.destinations.push(d);
+            Ok(())
+        })
+    }
+
+    pub fn remove(&self, id: &str) -> Result<CloudSettings> {
+        self.modify(|s| {
+            let Some(i) = s.destinations.iter().position(|d| d.id == id) else {
+                bail!("destino desconocido");
+            };
+            let era = s.destinations.remove(i).primary;
+            if era && let Some(d) = s.destinations.first_mut() {
+                d.primary = true;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_primary(&self, id: &str) -> Result<CloudSettings> {
+        self.modify(|s| {
+            if !s.destinations.iter().any(|d| d.id == id) {
+                bail!("destino desconocido");
+            }
+            for d in &mut s.destinations {
+                d.primary = d.id == id;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_schedule(&self, mode: Mode, interval_min: u32, sync: bool) -> Result<CloudSettings> {
+        if ![5, 15, 30, 60].contains(&interval_min) {
+            bail!("el intervalo debe ser de 5, 15, 30 o 60 minutos");
+        }
+        self.modify(|s| {
+            s.mode = mode;
+            s.interval_min = interval_min;
+            s.sync = sync;
+            Ok(())
+        })
+    }
+
+    pub fn set_excluded(&self, project: &str, excluded: bool) -> Result<CloudSettings> {
+        self.modify(|s| {
+            s.excluded.retain(|p| p != project);
+            if excluded {
+                s.excluded.push(project.to_string());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_ignored(&self, project_id: &str, ignored: bool) -> Result<CloudSettings> {
+        self.modify(|s| {
+            s.ignored.retain(|p| p != project_id);
+            if ignored {
+                s.ignored.push(project_id.to_string());
+            }
+            Ok(())
+        })
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud::s3::S3Config;
+    use crate::cloud::webdav::WebDavConfig;
+
+    fn s3(id: &str, secret: &str) -> Destination {
+        Destination {
+            id: id.into(),
+            provider: "b2".into(),
+            label: "B2".into(),
+            primary: false,
+            creds: Creds::S3(S3Config {
+                endpoint: "https://s3.example.com".into(),
+                region: "us-east-1".into(),
+                bucket: "mi-bucket".into(),
+                access_key: "AKIA".into(),
+                secret_key: secret.into(),
+            }),
+        }
+    }
+
+    fn dav(id: &str, pass: &str) -> Destination {
+        Destination {
+            id: id.into(),
+            provider: "koofr".into(),
+            label: "Koofr".into(),
+            primary: false,
+            creds: Creds::Webdav(WebDavConfig {
+                url: "https://dav.example.com/".into(),
+                user: "ana".into(),
+                password: pass.into(),
+            }),
+        }
+    }
+
+    fn store() -> (tempfile::TempDir, CloudStore) {
+        let d = tempfile::tempdir().unwrap();
+        let s = CloudStore::new(d.path().join("nube.json"));
+        (d, s)
+    }
+
+    #[test]
+    fn el_primero_es_principal_y_al_quitarlo_pasa_al_siguiente() {
+        let (_d, s) = store();
+        s.add(s3("a", "SECRETO1234")).unwrap();
+        let c = s.add(dav("b", "clave5678")).unwrap();
+        assert!(c.destinations[0].primary && !c.destinations[1].primary);
+        let c = s.remove("a").unwrap();
+        assert_eq!(c.destinations.len(), 1);
+        assert!(c.destinations[0].primary);
+        let c = s.add(s3("c", "x")).unwrap();
+        let c2 = s.set_primary("c").unwrap();
+        assert!(c2.destinations.iter().find(|d| d.id == "c").unwrap().primary);
+        assert_eq!(c2.destinations.iter().filter(|d| d.primary).count(), 1);
+        let _ = c;
+    }
+
+    #[test]
+    fn public_no_contiene_secretos() {
+        let (_d, s) = store();
+        s.add(s3("a", "SECRETO1234")).unwrap();
+        let c = s.add(dav("b", "clave5678")).unwrap();
+        let txt = serde_json::to_string(&c.public()).unwrap();
+        assert!(!txt.contains("secret_key") && !txt.contains("password"));
+        assert!(!txt.contains("SECRETO1234") && !txt.contains("clave5678"));
+        assert!(txt.contains("\"1234\"") && txt.contains("\"5678\""));
+        assert!(txt.contains("mi-bucket") && txt.contains("ana"));
+    }
+
+    #[test]
+    fn intervalo_fuera_de_la_lista_es_error() {
+        let (_d, s) = store();
+        assert!(s.set_schedule(Mode::Interval, 7, false).is_err());
+        let c = s.set_schedule(Mode::Interval, 15, true).unwrap();
+        assert_eq!((c.interval_min, c.sync), (15, true));
+    }
+
+    #[test]
+    fn device_id_es_estable() {
+        let (_d, s) = store();
+        let a = s.load();
+        let b = s.load();
+        assert_eq!(a.device_id.len(), 16);
+        assert_eq!(a.device_id, b.device_id);
+        assert!(!a.device_name.is_empty());
+    }
+
+    #[test]
+    fn excluidos_e_ignorados_y_credenciales_invalidas() {
+        let (_d, s) = store();
+        s.set_excluded("tesis", true).unwrap();
+        s.set_excluded("tesis", true).unwrap();
+        let c = s.set_ignored("p1", true).unwrap();
+        assert_eq!((c.excluded.len(), c.ignored.len()), (1, 1));
+        let c = s.set_excluded("tesis", false).unwrap();
+        assert!(c.excluded.is_empty());
+        let mut mala = dav("x", "p");
+        if let Creds::Webdav(w) = &mut mala.creds {
+            w.url = "http://example.com/".into();
+        }
+        assert!(s.add(mala).is_err());
+        assert!(s.load().destinations.is_empty());
+        let c = s.add(s3("", "k")).unwrap();
+        assert_eq!(c.destinations[0].id.len(), 12);
+    }
+}
