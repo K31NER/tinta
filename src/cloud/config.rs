@@ -68,10 +68,13 @@ impl Default for CloudSettings {
     }
 }
 
-/// Últimos 4 caracteres (menos si es más corto).
+/// Últimos 4 caracteres (vacío si tiene 4 o menos).
 fn hint(secret: &str) -> String {
     let c: Vec<char> = secret.chars().collect();
-    c[c.len().saturating_sub(4)..].iter().collect()
+    if c.len() <= 4 {
+        return String::new();
+    }
+    c[c.len() - 4..].iter().collect()
 }
 
 fn random_hex(bytes: usize) -> String {
@@ -137,37 +140,64 @@ impl CloudStore {
         Self { path, lock: Mutex::new(()) }
     }
 
-    fn read(&self) -> CloudSettings {
-        std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    /// `Ok(None)` si el archivo no existe; error si existe pero no se puede leer o interpretar
+    /// (nunca se debe sobrescribir en ese caso).
+    fn read(&self) -> Result<Option<CloudSettings>> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(t) => Ok(Some(serde_json::from_str(&t).map_err(|e| anyhow::anyhow!("nube.json no es válido: {e}"))?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(anyhow::anyhow!("no se pudo leer nube.json: {e}")),
+        }
     }
 
     fn write(&self, s: &CloudSettings) -> Result<()> {
         crate::ai::save_private(&self.path, &serde_json::to_vec_pretty(s)?)
     }
 
-    /// Carga la configuración; la primera vez crea el id y el nombre del equipo y los guarda.
-    pub fn load(&self) -> CloudSettings {
-        let _g = self.lock.lock().unwrap();
-        self.load_locked()
+    fn guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.lock.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn load_locked(&self) -> CloudSettings {
-        let mut s = self.read();
-        if s.device_id.is_empty() || s.device_name.is_empty() {
-            if s.device_id.is_empty() {
-                s.device_id = random_hex(8);
-            }
-            if s.device_name.is_empty() {
-                s.device_name = device_name();
-            }
-            let _ = self.write(&s);
+    /// Completa id y nombre del equipo si faltan. Devuelve si hubo cambios.
+    fn fill_device(s: &mut CloudSettings) -> bool {
+        let mut changed = false;
+        if s.device_id.is_empty() {
+            s.device_id = random_hex(8);
+            changed = true;
         }
-        s
+        if s.device_name.is_empty() {
+            s.device_name = device_name();
+            changed = true;
+        }
+        changed
+    }
+
+    /// Carga la configuración; la primera vez crea el id y el nombre del equipo y los guarda.
+    /// Si `nube.json` existe pero está dañado, devuelve valores por defecto SIN guardar nada
+    /// (el archivo original se conserva intacto).
+    pub fn load(&self) -> CloudSettings {
+        let _g = self.guard();
+        match self.read() {
+            Ok(found) => {
+                let mut s = found.unwrap_or_default();
+                if Self::fill_device(&mut s) && let Err(e) = self.write(&s) {
+                    tracing::warn!("no se pudo guardar nube.json: {e}");
+                }
+                s
+            }
+            Err(e) => {
+                tracing::warn!("{e}; se usan valores por defecto sin guardar");
+                let mut s = CloudSettings::default();
+                Self::fill_device(&mut s);
+                s
+            }
+        }
     }
 
     fn modify(&self, f: impl FnOnce(&mut CloudSettings) -> Result<()>) -> Result<CloudSettings> {
-        let _g = self.lock.lock().unwrap();
-        let mut s = self.load_locked();
+        let _g = self.guard();
+        let mut s = self.read()?.unwrap_or_default();
+        Self::fill_device(&mut s);
         f(&mut s)?;
         self.write(&s)?;
         Ok(s)
@@ -298,11 +328,10 @@ mod tests {
         let c = s.remove("a").unwrap();
         assert_eq!(c.destinations.len(), 1);
         assert!(c.destinations[0].primary);
-        let c = s.add(s3("c", "x")).unwrap();
+        s.add(s3("c", "x")).unwrap();
         let c2 = s.set_primary("c").unwrap();
         assert!(c2.destinations.iter().find(|d| d.id == "c").unwrap().primary);
         assert_eq!(c2.destinations.iter().filter(|d| d.primary).count(), 1);
-        let _ = c;
     }
 
     #[test]
@@ -350,7 +379,31 @@ mod tests {
         }
         assert!(s.add(mala).is_err());
         assert!(s.load().destinations.is_empty());
+        assert!(s.add(s3("b", "k")).is_ok());
+        assert!(s.add(s3("b", "k2")).is_err(), "id duplicado");
         let c = s.add(s3("", "k")).unwrap();
-        assert_eq!(c.destinations[0].id.len(), 12);
+        assert_eq!(c.destinations[1].id.len(), 12);
+    }
+
+    #[test]
+    fn archivo_danado_no_se_sobrescribe_y_el_id_sobrevive() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("nube.json");
+        let s = CloudStore::new(path.clone());
+        s.add(s3("a", "SECRETO1234")).unwrap();
+        let id = s.load().device_id;
+        assert_eq!(CloudStore::new(path.clone()).load().device_id, id);
+
+        std::fs::write(&path, b"{ truncado").unwrap();
+        assert!(s.add(s3("b", "k")).is_err());
+        assert!(s.set_excluded("x", true).is_err());
+        let _ = s.load();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ truncado");
+    }
+
+    #[test]
+    fn hint_vacio_si_el_secreto_es_corto() {
+        assert_eq!(hint("abcd"), "");
+        assert_eq!(hint("abcde"), "bcde");
     }
 }
