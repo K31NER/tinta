@@ -50,8 +50,13 @@ struct Job {
 struct DestState {
     last_ok: Option<u64>,
     error: Option<String>,
-    /// Fallos seguidos (para la espera del siguiente reintento).
+    /// Fallos seguidos (para la espera del siguiente reintento). Cuenta intentos del destino,
+    /// no proyectos: los proyectos que fallan mientras ya hay un reintento pendiente se suman a él.
     failures: u32,
+    /// Próximo reintento de este destino.
+    retry_at: Option<Instant>,
+    /// Proyectos que esperan ese reintento.
+    waiting: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -64,7 +69,9 @@ struct Inner {
     /// Estado por proyecto para la interfaz.
     projects: BTreeMap<String, Value>,
     dests: HashMap<String, DestState>,
-    /// Proyecto -> cuándo reintentar.
+    /// Proyectos abiertos (se sincronizan si sincronizar está activo).
+    opened: HashSet<String>,
+    /// Proyecto -> cuándo reintentar (fallos que no se deben a un destino concreto).
     retries: HashMap<String, Instant>,
     /// Fallos seguidos de un proyecto que no se deben a un destino concreto.
     proj_failures: HashMap<String, u32>,
@@ -144,12 +151,24 @@ impl Cloud {
 
     /// Un proyecto se guardó o cambió en disco. Barato y no bloquea: solo apunta la hora.
     pub fn saved(&self, project_dir: &Path) {
-        if project_dir.parent() != Some(self.root.as_path()) {
-            return;
-        }
-        let Some(name) = project_dir.file_name().and_then(|n| n.to_str()) else { return };
-        self.lock().dirty.insert(name.to_string(), Instant::now());
+        let Some(name) = self.name_of(project_dir) else { return };
+        self.lock().dirty.insert(name, Instant::now());
         self.wake.notify_one();
+    }
+
+    /// Se abrió un proyecto: con sincronizar activo, se sincroniza. Barato y no bloquea.
+    pub fn opened(&self, project_dir: &Path) {
+        if let Some(name) = self.name_of(project_dir) {
+            self.lock().opened.insert(name);
+            self.wake.notify_one();
+        }
+    }
+
+    fn name_of(&self, project_dir: &Path) -> Option<String> {
+        if project_dir.parent() != Some(self.root.as_path()) {
+            return None;
+        }
+        project_dir.file_name().and_then(|n| n.to_str()).map(str::to_string)
     }
 
     /// Cerrojo de un proyecto: quien use el motor sobre él (resolver, borrar…) lo toma antes,
@@ -327,6 +346,7 @@ impl Cloud {
     /// Apunta el resultado de una vuelta: estado del proyecto, de los destinos y reintento.
     fn record(&self, name: &str, rep: &SyncReport, dest_ids: &[String]) {
         let now = unix_now();
+        let ahora = Instant::now();
         let fallo = matches!(rep.outcome, Outcome::Error { .. });
         // Con el estado completo, todos los destinos sin error respondieron.
         let completo = matches!(rep.outcome, Outcome::UpToDate | Outcome::Uploaded { .. } | Outcome::Pulled { .. });
@@ -335,33 +355,36 @@ impl Cloud {
             let d = g.dests.entry(id.clone()).or_default();
             if let Some((_, m)) = rep.target_errors.iter().find(|(t, _)| t == id) {
                 d.error = Some(m.clone());
-                d.failures += 1;
+                // Un intento nuevo del destino (no hay reintento pendiente, o este era el
+                // reintento): la espera crece. Si ya hay uno pendiente, este proyecto se suma.
+                if d.retry_at.is_none_or(|t| t <= ahora) {
+                    d.failures += 1;
+                    d.retry_at = Some(ahora + self.backoff_for(d.failures));
+                }
+                d.waiting.insert(name.to_string());
             } else if (i == 0 && !fallo) || completo {
                 d.error = None;
                 d.failures = 0;
                 d.last_ok = Some(now);
+                d.waiting.remove(name);
+                // El destino volvió: los proyectos que esperaban se reintentan ya.
+                d.retry_at = if d.waiting.is_empty() { None } else { Some(ahora) };
             }
         }
         let mut v = serde_json::to_value(&rep.outcome).unwrap_or_else(|_| json!({ "state": "error" }));
         v["skipped"] = json!(rep.skipped);
         g.projects.insert(name.to_string(), v);
 
-        if rep.target_errors.is_empty() && !fallo {
+        if fallo && rep.target_errors.is_empty() {
+            // Fallo del proyecto, no de un destino: espera propia.
+            let c = g.proj_failures.entry(name.to_string()).or_insert(0);
+            *c += 1;
+            let espera = self.backoff_for(*c);
+            g.retries.insert(name.to_string(), ahora + espera);
+        } else {
             g.retries.remove(name);
             g.proj_failures.remove(name);
-            return;
         }
-        let por_destino = rep.target_errors.iter().filter_map(|(id, _)| g.dests.get(id).map(|d| d.failures)).max();
-        let n = match por_destino {
-            Some(n) => n,
-            None => {
-                let c = g.proj_failures.entry(name.to_string()).or_insert(0);
-                *c += 1;
-                *c
-            }
-        };
-        let espera = self.backoff_for(n);
-        g.retries.insert(name.to_string(), Instant::now() + espera);
         drop(g);
         // El bucle recalcula cuánto dormir.
         self.wake.notify_one();
@@ -420,15 +443,22 @@ impl Cloud {
             if r.deleted || s.ignored.contains(&r.id) || locales.contains(&r.id) || s.excluded.contains(&r.name) {
                 continue;
             }
-            if self.stopped.is_cancelled() {
-                return;
-            }
-            match engine::download(&self.root, &r.id, &ctx).await {
-                Ok(nombre) => {
-                    tracing::info!("Respaldo en la nube: proyecto «{nombre}» bajado de la nube");
-                    self.lock().projects.insert(nombre, json!({ "state": "pulled", "files": 0, "skipped": [] }));
+            for nombre in engine::download_names(&r.name) {
+                if self.stopped.is_cancelled() {
+                    return;
                 }
-                Err(e) => tracing::warn!("Respaldo en la nube: no se pudo bajar «{}»: {e:#}", r.name),
+                // Con el cerrojo de ese nombre: nadie sincroniza la carpeta mientras se baja
+                // (ni mientras se borra si la descarga falla).
+                let _cerrojo = self.lock_project(&nombre).await;
+                match engine::download_as(&self.root, &r.id, &nombre, &ctx).await {
+                    Ok(false) => continue,
+                    Ok(true) => {
+                        tracing::info!("Respaldo en la nube: proyecto «{nombre}» bajado de la nube");
+                        self.lock().projects.insert(nombre, json!({ "state": "pulled", "files": 0, "skipped": [] }));
+                    }
+                    Err(e) => tracing::warn!("Respaldo en la nube: no se pudo bajar «{}»: {e:#}", r.name),
+                }
+                break;
             }
         }
     }
@@ -502,8 +532,27 @@ impl Cloud {
                 if let Some(t) = g.retries.values().min() {
                     next = next.min(*t);
                 }
+                for d in g.dests.values_mut() {
+                    match d.retry_at {
+                        Some(t) if t <= now => {
+                            d.retry_at = None;
+                            due.extend(d.waiting.drain());
+                        }
+                        Some(t) => next = next.min(t),
+                        None => {}
+                    }
+                }
             } else {
                 g.retries.clear();
+                for d in g.dests.values_mut() {
+                    d.retry_at = None;
+                    d.waiting.clear();
+                }
+            }
+            if s.sync && !s.destinations.is_empty() {
+                due.extend(g.opened.drain());
+            } else {
+                g.opened.clear();
             }
         }
         if todos {

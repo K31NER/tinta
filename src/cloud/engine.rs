@@ -563,35 +563,47 @@ pub async fn download(root: &Path, project_id: &str, ctx: &Ctx<'_>) -> Result<St
     if p.deleted {
         bail!("Ese proyecto se borró de la nube");
     }
-    let base = if paths::validate_project_name(&p.name).is_ok() { p.name.clone() } else { "Proyecto".to_string() };
-    // `create_dir` (no `create_dir_all`): la carpeta es de esta llamada o se prueba otro nombre.
-    let mut n = 1;
-    let (nombre, dir) = loop {
-        let nombre = if n == 1 { base.clone() } else { format!("{} ({n})", base.chars().take(56).collect::<String>()) };
-        n += 1;
-        if paths::validate_project_name(&nombre).is_err() {
-            continue;
+    for nombre in download_names(&p.name) {
+        if download_as(root, project_id, &nombre, ctx).await? {
+            return Ok(nombre);
         }
-        let dir = root.join(&nombre);
-        match std::fs::create_dir(&dir) {
-            Ok(()) => break (nombre, dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).context("No se pudo crear la carpeta del proyecto"),
-        }
-    };
+    }
+    bail!("No hay ningún nombre libre para el proyecto")
+}
+
+/// Nombres posibles para bajar un proyecto llamado `name`: el suyo y luego « (2)», « (3)»…
+/// (solo los válidos; «Proyecto» si el suyo no lo es).
+pub fn download_names(name: &str) -> impl Iterator<Item = String> {
+    let base = if paths::validate_project_name(name).is_ok() { name.to_string() } else { "Proyecto".to_string() };
+    (1..10_000)
+        .map(move |n| if n == 1 { base.clone() } else { format!("{} ({n})", base.chars().take(56).collect::<String>()) })
+        .filter(|n| paths::validate_project_name(n).is_ok())
+}
+
+/// Baja un proyecto en la carpeta `root/nombre`, que se crea aquí. `Ok(false)` si ya existe
+/// (no se toca). Quien llama tiene el cerrojo de ese nombre mientras tanto.
+pub async fn download_as(root: &Path, project_id: &str, nombre: &str, ctx: &Ctx<'_>) -> Result<bool> {
+    paths::validate_project_name(nombre)?;
+    let dir = root.join(nombre);
+    // `create_dir` (no `create_dir_all`): la carpeta es de esta llamada o no se usa.
+    match std::fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e).context("No se pudo crear la carpeta del proyecto"),
+    }
     let state = LocalState { project_id: project_id.to_string(), ..Default::default() };
     if let Err(e) = format::save_state(&dir, &state) {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
     }
     let ctx_sync = Ctx { targets: ctx.targets, sync: true, device: ctx.device, device_name: ctx.device_name };
-    let rep = sync_project(&dir, &nombre, &ctx_sync).await;
+    let rep = sync_project(&dir, nombre, &ctx_sync).await;
     if let Outcome::Error { message } = rep.outcome {
         // La carpeta la creó esta llamada: solo contiene lo que se acaba de bajar.
         let _ = std::fs::remove_dir_all(&dir);
         bail!(message);
     }
-    Ok(nombre)
+    Ok(true)
 }
 
 /// Escribe la marca de borrado en cada destino.

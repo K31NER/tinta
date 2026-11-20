@@ -265,3 +265,110 @@ async fn el_bucle_termina_al_cerrar() {
     t.cancel();
     tokio::time::timeout(Duration::from_secs(2), h).await.expect("el bucle no terminó").unwrap();
 }
+
+#[tokio::test]
+async fn la_espera_es_por_destino_y_no_por_proyecto() {
+    let mem = MemBackend::new();
+    let e = Equipo::new(mem.clone(), Mode::Save, false);
+    let dirs: Vec<PathBuf> = ["a", "b", "c"].iter().map(|n| e.crear(n)).collect();
+    e.cloud.set_quiet(Duration::from_millis(50));
+    // Con tres fallos contados por proyecto, la espera saltaría a 10 s.
+    e.cloud.set_backoff(vec![Duration::from_millis(300), Duration::from_secs(10)]);
+    mem.fail_reads(true);
+    let stop = e.arrancar();
+    for d in &dirs {
+        e.cloud.saved(d);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(e.cloud.status()["destinations"][0]["ok"], false);
+    mem.fail_reads(false);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!((proyectos(&mem), commits(&mem)), (3, 3), "los tres se reintentan tras la primera espera");
+    stop.cancel();
+}
+
+/// Backend en memoria que tarda en leer (para observar una descarga en curso).
+struct LentoAlLeer(Arc<MemBackend>);
+
+impl Backend for LentoAlLeer {
+    fn put<'a>(&'a self, key: &'a str, data: Vec<u8>) -> BoxFut<'a, ()> {
+        self.0.put(key, data)
+    }
+    fn get<'a>(&'a self, key: &'a str) -> BoxFut<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            self.0.get(key).await
+        })
+    }
+    fn exists<'a>(&'a self, key: &'a str) -> BoxFut<'a, bool> {
+        self.0.exists(key)
+    }
+    fn list<'a>(&'a self, prefix: &'a str) -> BoxFut<'a, Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFut<'a, ()> {
+        self.0.delete(key)
+    }
+}
+
+#[tokio::test]
+async fn la_descarga_tiene_el_cerrojo_del_proyecto() {
+    let mem = MemBackend::new();
+    let a = Equipo::new(mem.clone(), Mode::Manual, true);
+    a.crear("tesis");
+    a.cloud.sync_now(None).await.unwrap();
+    let b = Equipo::new(Arc::new(LentoAlLeer(mem.clone())), Mode::Manual, true);
+    let c = b.cloud.clone();
+    let todo = tokio::spawn(async move { c.sync_now(None).await });
+    let dir = b.root.join("tesis");
+    let t0 = std::time::Instant::now();
+    while !dir.exists() {
+        assert!(t0.elapsed() < Duration::from_secs(5), "la descarga no empezó");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), b.cloud.lock_project("tesis")).await.is_err(),
+        "mientras se baja, nadie más puede sincronizar ese proyecto"
+    );
+    b.cloud.sync_now(Some("tesis".into())).await.unwrap();
+    assert!(dir.join("main.tex").exists(), "el respaldo esperó a la descarga");
+    todo.await.unwrap().unwrap();
+    assert_eq!(commits(&mem), 1);
+}
+
+#[tokio::test]
+async fn al_abrir_un_proyecto_con_sync_se_sincroniza() {
+    let mem = MemBackend::new();
+    let e = Equipo::new(mem.clone(), Mode::Manual, true);
+    let dir = e.crear("tesis");
+    let stop = e.arrancar();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(commits(&mem), 1, "arranque");
+    std::fs::write(dir.join("cap.tex"), "x\n").unwrap();
+    e.cloud.opened(&dir);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(commits(&mem), 2, "al abrir");
+    stop.cancel();
+
+    // Sin sincronizar, abrir no sube nada.
+    let mem2 = MemBackend::new();
+    let f = Equipo::new(mem2.clone(), Mode::Manual, false);
+    let dir2 = f.crear("tesis");
+    let stop = f.arrancar();
+    f.cloud.opened(&dir2);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(commits(&mem2), 0);
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn crear_el_hub_avisa_de_proyecto_abierto() {
+    let t = tempfile::tempdir().unwrap();
+    let collab = tinta::collab::Collab::new(Arc::new(tinta::compile::Compiler::new(Duration::from_secs(5), false)));
+    let avisos = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    let a = avisos.clone();
+    let _ = collab.on_opened.set(Arc::new(move |d: &std::path::Path| a.lock().unwrap().push(d.to_path_buf())));
+    collab.hub(t.path());
+    collab.hub(t.path());
+    assert_eq!(*avisos.lock().unwrap(), vec![t.path().to_path_buf()], "una vez, al crearlo");
+}

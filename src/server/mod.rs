@@ -93,6 +93,8 @@ pub fn build_state(cfg: Config) -> Result<Shared> {
     let collab = Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check)));
     let c = cloud.clone();
     let _ = collab.on_saved.set(Arc::new(move |dir: &std::path::Path| c.saved(dir)));
+    let c = cloud.clone();
+    let _ = collab.on_opened.set(Arc::new(move |dir: &std::path::Path| c.opened(dir)));
     Ok(Arc::new(AppState {
         collab,
         cloud,

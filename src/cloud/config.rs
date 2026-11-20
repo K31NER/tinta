@@ -133,11 +133,13 @@ impl CloudSettings {
 pub struct CloudStore {
     path: PathBuf,
     lock: Mutex<()>,
+    /// Último error de lectura avisado en el registro (se avisa una vez por error distinto).
+    warned: Mutex<Option<String>>,
 }
 
 impl CloudStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, lock: Mutex::new(()) }
+        Self { path, lock: Mutex::new(()), warned: Mutex::new(None) }
     }
 
     /// `Ok(None)` si el archivo no existe; error si existe pero no se puede leer o interpretar
@@ -172,6 +174,15 @@ impl CloudStore {
         changed
     }
 
+    /// Apunta el estado de lectura (`None` = bien). Devuelve si es un error nuevo que avisar
+    /// (el planificador carga la configuración a menudo: no se repite el mismo aviso).
+    fn note_error(&self, err: Option<String>) -> bool {
+        let mut w = self.warned.lock().unwrap_or_else(|e| e.into_inner());
+        let nuevo = err.is_some() && *w != err;
+        *w = err;
+        nuevo
+    }
+
     /// Carga la configuración; la primera vez crea el id y el nombre del equipo y los guarda.
     /// Si `nube.json` existe pero está dañado, devuelve valores por defecto SIN guardar nada
     /// (el archivo original se conserva intacto).
@@ -179,6 +190,7 @@ impl CloudStore {
         let _g = self.guard();
         match self.read() {
             Ok(found) => {
+                self.note_error(None);
                 let mut s = found.unwrap_or_default();
                 if Self::fill_device(&mut s) && let Err(e) = self.write(&s) {
                     tracing::warn!("no se pudo guardar nube.json: {e}");
@@ -186,7 +198,9 @@ impl CloudStore {
                 s
             }
             Err(e) => {
-                tracing::warn!("{e}; se usan valores por defecto sin guardar");
+                if self.note_error(Some(e.to_string())) {
+                    tracing::warn!("{e}; se usan valores por defecto sin guardar");
+                }
                 let mut s = CloudSettings::default();
                 Self::fill_device(&mut s);
                 s
@@ -408,6 +422,22 @@ mod tests {
         assert!(s.set_excluded("x", true).is_err());
         let _ = s.load();
         assert_eq!(std::fs::read(&path).unwrap(), b"{ truncado");
+    }
+
+    #[test]
+    fn el_aviso_de_archivo_danado_sale_una_vez() {
+        let (d, s) = store();
+        let path = d.path().join("nube.json");
+        std::fs::write(&path, b"{ truncado").unwrap();
+        let _ = s.load();
+        assert!(s.warned.lock().unwrap().is_some());
+        let mismo = s.warned.lock().unwrap().clone();
+        assert!(!s.note_error(mismo), "el mismo error no se repite");
+        let _ = s.load();
+        std::fs::write(&path, b"{}").unwrap();
+        let _ = s.load();
+        assert!(s.warned.lock().unwrap().is_none(), "al arreglarse se olvida");
+        assert!(s.note_error(Some("otro".into())));
     }
 
     #[test]

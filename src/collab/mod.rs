@@ -52,6 +52,8 @@ pub struct Collab {
     /// Aviso de «proyecto guardado o cambiado en disco» (respaldo en la nube). Lo rellena
     /// `AppState` al arrancar; debe ser barato y no bloquear.
     pub on_saved: OnceLock<OnSaved>,
+    /// Aviso de «proyecto abierto» (se crea su hub): con sincronizar activo, se sincroniza.
+    pub on_opened: OnceLock<OnSaved>,
 }
 
 /// Aviso de proyecto guardado: recibe la carpeta del proyecto.
@@ -59,7 +61,7 @@ pub type OnSaved = Arc<dyn Fn(&Path) + Send + Sync>;
 
 impl Collab {
     pub fn new(compiler: Arc<Compiler>) -> Arc<Self> {
-        Arc::new(Self { rooms: Mutex::default(), hubs: Mutex::default(), compiler, on_saved: OnceLock::new() })
+        Arc::new(Self { rooms: Mutex::default(), hubs: Mutex::default(), compiler, on_saved: OnceLock::new(), on_opened: OnceLock::new() })
     }
 
     pub fn compiler(&self) -> &Arc<Compiler> {
@@ -81,7 +83,11 @@ impl Collab {
             last_result: Mutex::new(None),
         });
         hubs.insert(dir.to_path_buf(), hub.clone());
+        drop(hubs);
         tokio::spawn(compile_loop(Arc::downgrade(&hub), self.compiler.clone()));
+        if let Some(f) = self.on_opened.get() {
+            f(dir);
+        }
         hub
     }
 
