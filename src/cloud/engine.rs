@@ -179,7 +179,7 @@ async fn run(
 
     // Tras un borrado con cambios sin subir no se sincroniza ni se sube nada, a ningún
     // destino, aunque el principal no responda o ya no tenga la marca.
-    if state.unsynced_after_delete && resolution.is_none() {
+    if state.unsynced_after_delete {
         let by = match remote.deleted(&pid).await {
             Ok(Some(d)) => d.device_name,
             _ => String::new(),

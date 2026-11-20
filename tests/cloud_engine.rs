@@ -492,6 +492,21 @@ async fn borrado_con_principal_caido_no_sube_al_secundario() {
 }
 
 #[tokio::test]
+async fn resolver_con_borrado_pendiente_no_sube() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
+    cel.escribir("main.tex", "cambio
+");
+    cel.sync(&t).await;
+    let n = b.keys().len();
+    let o = resolve(&cel.dir(), "tesis", &cel.ctx(&t), &[], &[]).await.unwrap();
+    assert!(matches!(o, Outcome::DeletedElsewhere { moved_to_trash: false, .. }), "{o:?}");
+    assert_eq!(b.keys().len(), n);
+}
+
+#[tokio::test]
 async fn borrado_con_archivo_omitido_se_conserva() {
     let b = MemBackend::new();
     let t = destino(&b);
