@@ -1,0 +1,490 @@
+//! Motor de respaldo y sincronización: dos (o tres) equipos con carpetas temporales y un
+//! almacenamiento en memoria compartido.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tinta::cloud::engine::{
+    conflicts, download, resolve, sync_project, Ctx, FileConflict, Outcome, Resolution, Target,
+};
+use tinta::cloud::format::{self, Commit, FileRef};
+use tinta::cloud::merge::Pick;
+use tinta::cloud::util::sha256_hex;
+use tinta::cloud::{Backend, MemBackend};
+
+const DIEZ: &str = "uno\ndos\ntres\ncuatro\ncinco\nseis\nsiete\nocho\nnueve\ndiez\n";
+
+/// Un equipo: su carpeta de proyectos y su identificador.
+struct Equipo {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    device: &'static str,
+    nombre: &'static str,
+}
+
+impl Equipo {
+    fn new(device: &'static str, nombre: &'static str) -> Self {
+        let t = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(t.path()).unwrap();
+        Self { _tmp: t, root, device, nombre }
+    }
+    fn dir(&self) -> PathBuf {
+        self.root.join("tesis")
+    }
+    fn ctx<'a>(&'a self, t: &'a [Target]) -> Ctx<'a> {
+        Ctx { targets: t, sync: true, device: self.device, device_name: self.nombre }
+    }
+    fn sin_sync<'a>(&'a self, t: &'a [Target]) -> Ctx<'a> {
+        Ctx { targets: t, sync: false, device: self.device, device_name: self.nombre }
+    }
+    fn escribir(&self, rel: &str, data: impl AsRef<[u8]>) {
+        let f = self.dir().join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, data).unwrap();
+    }
+    fn leer(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.dir().join(rel)).unwrap()
+    }
+    async fn sync(&self, t: &[Target]) -> Outcome {
+        sync_project(&self.dir(), "tesis", &self.ctx(t)).await.outcome
+    }
+    fn pid(&self) -> String {
+        format::load_state(&self.dir()).unwrap().project_id
+    }
+    /// Descarga el proyecto de `otro` en este equipo (carpeta «tesis»).
+    async fn bajar(&self, t: &[Target], otro: &Equipo) {
+        let nombre = download(&self.root, &otro.pid(), &self.ctx(t)).await.unwrap();
+        assert_eq!(nombre, "tesis");
+    }
+}
+
+fn destino(b: &Arc<MemBackend>) -> Vec<Target> {
+    vec![Target { id: "principal".into(), backend: b.clone() }]
+}
+
+fn cambiar_linea(texto: &str, n: usize, nueva: &str) -> String {
+    texto.lines().enumerate().map(|(i, l)| format!("{}\n", if i + 1 == n { nueva } else { l })).collect()
+}
+
+async fn commits(b: &MemBackend, pid: &str) -> Vec<Commit> {
+    let mut out = Vec::new();
+    for k in b.keys() {
+        if k.starts_with(&format!("tinta/proyectos/{pid}/")) && !k.ends_with("borrado.json") {
+            out.push(serde_json::from_slice(&b.get(&k).await.unwrap().unwrap()).unwrap());
+        }
+    }
+    out
+}
+
+fn objetos(b: &MemBackend) -> usize {
+    b.keys().iter().filter(|k| k.starts_with("tinta/objetos/")).count()
+}
+
+/// pc con `main.tex` (diez líneas) respaldado, y cel con una copia descargada.
+async fn pc_y_cel(b: &Arc<MemBackend>) -> (Equipo, Equipo) {
+    let t = destino(b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    assert!(matches!(pc.sync(&t).await, Outcome::Uploaded { .. }));
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    assert_eq!(cel.leer("main.tex"), DIEZ);
+    (pc, cel)
+}
+
+#[tokio::test]
+async fn primer_respaldo_sube_objetos_y_un_commit() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir("fig.png", [0u8, 1, 2, 3, 255]);
+    pc.escribir(".tinta/build/main.pdf", "pdf");
+    assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 2 });
+    let keys = b.keys();
+    assert_eq!(objetos(&b), 2);
+    assert_eq!(commits(&b, &pc.pid()).await.len(), 1);
+    assert_eq!(keys.len(), 3, "{keys:?}");
+    assert!(keys.iter().all(|k| !k.contains(".tinta")));
+    assert!(format::load_state(&pc.dir()).unwrap().bases.contains_key("principal"));
+}
+
+#[tokio::test]
+async fn segundo_respaldo_sin_cambios_no_sube_nada() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.sync(&t).await;
+    let n = b.keys().len();
+    assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+    assert_eq!(b.keys().len(), n);
+}
+
+#[tokio::test]
+async fn cambio_de_una_coma_sube_solo_ese_archivo() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", "Hola mundo.\n");
+    let figura: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
+    pc.escribir("fig.png", &figura);
+    pc.sync(&t).await;
+    let n = b.keys().len();
+    pc.escribir("main.tex", "Hola, mundo.\n");
+    assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 1 });
+    assert_eq!(b.keys().len(), n + 2);
+}
+
+#[tokio::test]
+async fn el_otro_equipo_recibe_los_cambios() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    let nuevo = cambiar_linea(DIEZ, 3, "TRES");
+    pc.escribir("main.tex", &nuevo);
+    pc.sync(&t).await;
+    assert_eq!(cel.sync(&t).await, Outcome::Pulled { files: 1 });
+    assert_eq!(cel.leer("main.tex"), nuevo);
+    assert_eq!(cel.sync(&t).await, Outcome::UpToDate);
+}
+
+#[tokio::test]
+async fn cambios_en_partes_distintas_se_unen_solos() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    pc.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS"));
+    pc.sync(&t).await;
+    cel.escribir("main.tex", cambiar_linea(DIEZ, 9, "NUEVE"));
+    assert!(matches!(cel.sync(&t).await, Outcome::Uploaded { .. }));
+    assert_eq!(pc.sync(&t).await, Outcome::Pulled { files: 1 });
+    let ambos = cambiar_linea(&cambiar_linea(DIEZ, 2, "DOS"), 9, "NUEVE");
+    assert_eq!(pc.leer("main.tex"), ambos);
+    assert_eq!(cel.leer("main.tex"), ambos);
+}
+
+#[tokio::test]
+async fn misma_linea_da_conflicto_y_no_toca_el_disco() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    pc.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS en pc"));
+    pc.sync(&t).await;
+    let antes = commits(&b, &pc.pid()).await.len();
+    let mio = cambiar_linea(DIEZ, 2, "DOS en cel");
+    cel.escribir("main.tex", &mio);
+    assert_eq!(cel.sync(&t).await, Outcome::Conflict { files: vec!["main.tex".into()] });
+    assert_eq!(cel.leer("main.tex"), mio);
+    assert!(format::load_state(&cel.dir()).unwrap().conflict);
+    assert_eq!(commits(&b, &pc.pid()).await.len(), antes);
+    // Sigue en conflicto mientras no se resuelva, y sigue sin subir nada.
+    assert!(matches!(cel.sync(&t).await, Outcome::Conflict { .. }));
+    assert_eq!(commits(&b, &pc.pid()).await.len(), antes);
+    // Ni aunque se desactive sincronizar.
+    let r = sync_project(&cel.dir(), "tesis", &cel.sin_sync(&t)).await;
+    assert!(matches!(r.outcome, Outcome::Conflict { .. }), "{:?}", r.outcome);
+    assert_eq!(commits(&b, &pc.pid()).await.len(), antes);
+}
+
+#[tokio::test]
+async fn resolver_aplica_y_sube() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    let de_pc = cambiar_linea(DIEZ, 2, "DOS en pc");
+    pc.escribir("main.tex", &de_pc);
+    pc.sync(&t).await;
+    // cel respalda sin sincronizar: dos cabezas en la nube.
+    cel.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS en cel"));
+    let r = sync_project(&cel.dir(), "tesis", &cel.sin_sync(&t)).await;
+    assert!(matches!(r.outcome, Outcome::Uploaded { .. }));
+    assert_eq!(format::heads(&commits(&b, &pc.pid()).await).len(), 2);
+
+    let ctx = cel.ctx(&t);
+    let (vistos, _) = conflicts(&cel.dir(), &ctx).await.unwrap();
+    assert_eq!(vistos.len(), 1);
+    assert!(matches!(&vistos[0], FileConflict::Text { path, remote_device, .. } if path == "main.tex" && remote_device == "PC"));
+    let res = [Resolution { path: "main.tex".into(), picks: vec![Pick::Remote], binary: None }];
+    let out = resolve(&cel.dir(), "tesis", &ctx, &res, &vistos).await.unwrap();
+    assert!(matches!(out, Outcome::Uploaded { .. }), "{out:?}");
+    assert_eq!(cel.leer("main.tex"), de_pc);
+    assert!(!format::load_state(&cel.dir()).unwrap().conflict);
+    let cs = commits(&b, &pc.pid()).await;
+    let hs = format::heads(&cs);
+    assert_eq!(hs.len(), 1);
+    assert_eq!(hs[0].parents.len(), 2);
+    assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+}
+
+#[tokio::test]
+async fn resolver_tras_un_cambio_en_disco_pide_confirmar() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    pc.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS en pc"));
+    pc.sync(&t).await;
+    let mio = cambiar_linea(DIEZ, 2, "DOS en cel");
+    cel.escribir("main.tex", &mio);
+    let ctx = cel.ctx(&t);
+    let (vistos, _) = conflicts(&cel.dir(), &ctx).await.unwrap();
+    assert_eq!(vistos.len(), 1);
+    let editado = cambiar_linea(&mio, 7, "siete editado mientras tanto");
+    cel.escribir("main.tex", &editado);
+    let res = [Resolution { path: "main.tex".into(), picks: vec![Pick::Remote], binary: None }];
+    let e = resolve(&cel.dir(), "tesis", &ctx, &res, &vistos).await.expect_err("debe fallar").to_string();
+    assert!(e.contains("cambió"), "{e}");
+    assert_eq!(cel.leer("main.tex"), editado);
+}
+
+#[tokio::test]
+async fn dos_cabezas_se_unen() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir("otro.tex", DIEZ);
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    // Suben a la vez desde la misma base: ninguno ve el cambio del otro.
+    pc.escribir("main.tex", cambiar_linea(DIEZ, 1, "UNO"));
+    cel.escribir("otro.tex", cambiar_linea(DIEZ, 10, "DIEZ"));
+    assert!(matches!(sync_project(&pc.dir(), "tesis", &pc.sin_sync(&t)).await.outcome, Outcome::Uploaded { .. }));
+    assert!(matches!(sync_project(&cel.dir(), "tesis", &cel.sin_sync(&t)).await.outcome, Outcome::Uploaded { .. }));
+    assert_eq!(format::heads(&commits(&b, &pc.pid()).await).len(), 2);
+
+    let port = Equipo::new("portatil", "Portátil");
+    port.bajar(&t, &pc).await;
+    assert_eq!(port.leer("main.tex"), cambiar_linea(DIEZ, 1, "UNO"));
+    assert_eq!(port.leer("otro.tex"), cambiar_linea(DIEZ, 10, "DIEZ"));
+    let cs = commits(&b, &pc.pid()).await;
+    let hs = format::heads(&cs);
+    assert_eq!(hs.len(), 1);
+    assert_eq!(hs[0].parents.len(), 2);
+    assert_eq!(port.sync(&t).await, Outcome::UpToDate);
+    // Los otros dos reciben la unión sin conflicto.
+    assert!(matches!(pc.sync(&t).await, Outcome::Pulled { .. }));
+    assert_eq!(pc.leer("otro.tex"), cambiar_linea(DIEZ, 10, "DIEZ"));
+}
+
+#[tokio::test]
+async fn manifiesto_con_ruta_peligrosa_no_escribe_nada() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.sync(&t).await;
+    let pid = pc.pid();
+    let base = commits(&b, &pid).await.remove(0);
+    let sha = sha256_hex(b"malo");
+    b.put(&format::object_key(&sha), b"malo".to_vec()).await.unwrap();
+    let mut malo = base.clone();
+    malo.id = "9999999999-malo-abcdef01".into();
+    malo.parents = vec![base.id.clone()];
+    malo.time = 9_999_999_999;
+    malo.files.insert("../fuera.txt".into(), FileRef { sha256: sha, size: 4 });
+    b.put(&format::commit_key(&pid, &malo.id), serde_json::to_vec(&malo).unwrap()).await.unwrap();
+    pc.escribir("main.tex", cambiar_linea(DIEZ, 1, "UNO"));
+    let n = b.keys().len();
+    assert!(matches!(pc.sync(&t).await, Outcome::Error { .. }));
+    assert!(!pc.root.join("fuera.txt").exists());
+    assert!(!pc.dir().join("fuera.txt").exists());
+    assert_eq!(b.keys().len(), n, "no debe subir nada");
+}
+
+#[tokio::test]
+async fn objeto_alterado_es_error() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    let nuevo = cambiar_linea(DIEZ, 3, "TRES");
+    pc.escribir("main.tex", &nuevo);
+    pc.sync(&t).await;
+    b.put(&format::object_key(&sha256_hex(nuevo.as_bytes())), b"otra cosa".to_vec()).await.unwrap();
+    match cel.sync(&t).await {
+        Outcome::Error { message } => assert!(message.contains("SHA-256"), "{message}"),
+        o => panic!("se esperaba un error: {o:?}"),
+    }
+    assert_eq!(cel.leer("main.tex"), DIEZ);
+}
+
+#[tokio::test]
+async fn subida_cortada_no_avanza_la_base() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.sync(&t).await;
+    pc.escribir("main.tex", "otro texto\n");
+    pc.sync(&t).await;
+    let pid = pc.pid();
+    let base = format::load_state(&pc.dir()).unwrap().bases;
+    // Vuelve al texto original: su objeto ya está, así que lo único que se sube es el commit.
+    pc.escribir("main.tex", DIEZ);
+    let n = commits(&b, &pid).await.len();
+    let objs = objetos(&b);
+    b.fail_next_puts(1);
+    assert!(matches!(pc.sync(&t).await, Outcome::Error { .. }));
+    assert_eq!(format::load_state(&pc.dir()).unwrap().bases, base);
+    assert_eq!(commits(&b, &pid).await.len(), n);
+    assert_eq!(objetos(&b), objs);
+    assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 1 });
+    assert_eq!(commits(&b, &pid).await.len(), n + 1);
+    assert_eq!(format::heads(&commits(&b, &pid).await).len(), 1);
+}
+
+#[tokio::test]
+async fn binario_en_conflicto_y_las_dos() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir("fig.png", [0u8, 1, 1]);
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    pc.escribir("fig.png", [0u8, 2, 2]);
+    pc.sync(&t).await;
+    cel.escribir("fig.png", [0u8, 3, 3]);
+    assert_eq!(cel.sync(&t).await, Outcome::Conflict { files: vec!["fig.png".into()] });
+    let ctx = cel.ctx(&t);
+    let (vistos, _) = conflicts(&cel.dir(), &ctx).await.unwrap();
+    assert!(matches!(&vistos[..], [FileConflict::Binary { path, local: Some(_), remote: Some(_), .. }] if path == "fig.png"));
+    let res = [Resolution { path: "fig.png".into(), picks: vec![], binary: Some(Pick::Both) }];
+    let out = resolve(&cel.dir(), "tesis", &ctx, &res, &vistos).await.unwrap();
+    assert!(matches!(out, Outcome::Uploaded { .. }), "{out:?}");
+    assert_eq!(std::fs::read(cel.dir().join("fig.png")).unwrap(), [0u8, 3, 3]);
+    assert_eq!(std::fs::read(cel.dir().join("fig (otro equipo).png")).unwrap(), [0u8, 2, 2]);
+    assert!(matches!(pc.sync(&t).await, Outcome::Pulled { .. }));
+    assert_eq!(std::fs::read(pc.dir().join("fig.png")).unwrap(), [0u8, 3, 3]);
+    assert_eq!(std::fs::read(pc.dir().join("fig (otro equipo).png")).unwrap(), [0u8, 2, 2]);
+}
+
+#[tokio::test]
+async fn borrado_en_un_lado_sin_cambios_en_el_otro_se_borra() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir("viejo.tex", "borrame\n");
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    std::fs::remove_file(pc.dir().join("viejo.tex")).unwrap();
+    assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 1 });
+    assert_eq!(cel.sync(&t).await, Outcome::Pulled { files: 1 });
+    assert!(!cel.dir().join("viejo.tex").exists());
+    assert!(cel.dir().join("main.tex").exists());
+}
+
+#[tokio::test]
+async fn borrado_contra_cambio_es_conflicto() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir("viejo.tex", "borrame\n");
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    std::fs::remove_file(pc.dir().join("viejo.tex")).unwrap();
+    pc.sync(&t).await;
+    cel.escribir("viejo.tex", "no me borres\n");
+    assert_eq!(cel.sync(&t).await, Outcome::Conflict { files: vec!["viejo.tex".into()] });
+    assert_eq!(cel.leer("viejo.tex"), "no me borres\n");
+    // Y al revés: cambiado en la nube, borrado aquí.
+    let (vistos, _) = conflicts(&cel.dir(), &cel.ctx(&t)).await.unwrap();
+    assert!(matches!(&vistos[..], [FileConflict::Binary { local: Some(_), remote: None, .. }]));
+}
+
+#[tokio::test]
+async fn dos_destinos_y_uno_caido() {
+    let b1 = MemBackend::new();
+    let b2 = MemBackend::new();
+    let t = vec![
+        Target { id: "principal".into(), backend: b1.clone() },
+        Target { id: "copia".into(), backend: b2.clone() },
+    ];
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir("fig.png", [0u8, 9]);
+    b2.fail_next_puts(100);
+    let r = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
+    assert_eq!(r.outcome, Outcome::Uploaded { files: 2 });
+    assert_eq!(r.target_errors.len(), 1);
+    assert_eq!(r.target_errors[0].0, "copia");
+    assert!(b2.keys().is_empty());
+    let estado = format::load_state(&pc.dir()).unwrap();
+    assert!(estado.bases.contains_key("principal") && !estado.bases.contains_key("copia"));
+    assert_eq!(b1.keys().len(), 3);
+
+    b2.fail_next_puts(0);
+    let r = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
+    assert!(r.target_errors.is_empty());
+    assert!(matches!(r.outcome, Outcome::Uploaded { .. }), "{:?}", r.outcome);
+    assert_eq!(b1.keys().len(), 3, "el principal ya estaba al día");
+    assert_eq!(b2.keys().len(), 3);
+    assert!(format::load_state(&pc.dir()).unwrap().bases.contains_key("copia"));
+    assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+}
+
+#[tokio::test]
+async fn marca_de_borrado_no_toca_nada() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.sync(&t).await;
+    let marca = format::Deleted { time: 1, device: "cel".into(), device_name: "Celular".into(), last_commit: None };
+    b.put(&format::deleted_key(&pc.pid()), serde_json::to_vec(&marca).unwrap()).await.unwrap();
+    pc.escribir("main.tex", "cambio\n");
+    let n = b.keys().len();
+    assert_eq!(pc.sync(&t).await, Outcome::DeletedElsewhere { moved_to_trash: false, by: "Celular".into() });
+    assert_eq!(b.keys().len(), n);
+    assert_eq!(pc.leer("main.tex"), "cambio\n");
+}
+
+#[tokio::test]
+async fn estado_danado_no_sincroniza() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir(".tinta/nube.json", "{roto");
+    assert!(matches!(pc.sync(&t).await, Outcome::Error { .. }));
+    assert!(b.keys().is_empty());
+    assert_eq!(std::fs::read_to_string(pc.dir().join(".tinta/nube.json")).unwrap(), "{roto");
+}
+
+#[tokio::test]
+async fn limpieza_conserva_lo_que_usan_otros_proyectos() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", "v0\n");
+    pc.escribir("compartido.png", [0u8, 7]);
+    pc.sync(&t).await;
+    for i in 1..=24 {
+        pc.escribir("main.tex", format!("v{i}\n"));
+        pc.sync(&t).await;
+    }
+    let otro = Equipo::new("cel", "Celular");
+    otro.escribir("main.tex", "v0\n");
+    otro.sync(&t).await;
+    let pid = pc.pid();
+    assert_eq!(commits(&b, &pid).await.len(), 25);
+    tinta::cloud::engine::gc(&pid, &t[0]).await.unwrap();
+    let cs = commits(&b, &pid).await;
+    assert_eq!(cs.len(), 20);
+    assert_eq!(format::heads(&cs).len(), 1);
+    // v0 lo usa el otro proyecto; v1..v4 ya no los usa nadie.
+    let hay = |s: &str| b.keys().contains(&format::object_key(&sha256_hex(s.as_bytes())));
+    assert!(hay("v0\n") && hay("v24\n") && hay("v5\n"));
+    assert!(!hay("v1\n") && !hay("v4\n"));
+    assert!(b.keys().contains(&format::object_key(&sha256_hex(&[0u8, 7]))));
+    assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+    let lista = tinta::cloud::engine::list_remote(&pc.ctx(&t)).await.unwrap();
+    assert_eq!(lista.len(), 2);
+    assert!(lista.iter().all(|p| p.name == "tesis" && !p.deleted));
+}
