@@ -62,6 +62,21 @@ fn is_sha(s: &str) -> bool {
 
 /// Rechaza rutas peligrosas o huellas mal formadas (los commits vienen de la nube).
 pub fn validate_commit(c: &Commit) -> Result<()> {
+    let id_ok = |s: &str| !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-');
+    if !id_ok(&c.id) || !c.parents.iter().all(|p| id_ok(p)) {
+        bail!("El commit tiene un identificador no válido");
+    }
+    let mut minusculas = HashSet::new();
+    for ruta in c.files.keys() {
+        if !minusculas.insert(ruta.to_lowercase()) {
+            bail!("El commit tiene rutas que solo se distinguen por mayúsculas: «{ruta}»");
+        }
+        for (i, _) in ruta.match_indices('/') {
+            if c.files.contains_key(&ruta[..i]) {
+                bail!("El commit tiene «{}» como archivo y como carpeta", &ruta[..i]);
+            }
+        }
+    }
     for (ruta, f) in &c.files {
         if validate_rel_path(ruta).is_err() || ruta.split('/').any(|p| p.starts_with('.')) {
             bail!("El commit contiene una ruta no válida: «{ruta}»");
@@ -129,6 +144,23 @@ pub fn to_keep(commits: &[Commit], keep: usize, protected: &[String]) -> HashSet
             }
         }
     }
+    // Cierre: también las cadenas que unen cada elemento con las cabezas, para que el grafo
+    // retenido siga conectado (mismas cabezas y mismos ancestros comunes tras limpiar).
+    let mut hijos: HashMap<&str, Vec<&str>> = HashMap::new();
+    for c in commits {
+        for p in &c.parents {
+            hijos.entry(p.as_str()).or_default().push(c.id.as_str());
+        }
+    }
+    let mut desde_semillas: HashSet<String> = HashSet::new();
+    let mut pila: Vec<&str> = out.iter().map(String::as_str).collect();
+    while let Some(x) = pila.pop() {
+        if desde_semillas.insert(x.to_string()) {
+            pila.extend(hijos.get(x).into_iter().flatten().copied());
+        }
+    }
+    let hacia_cabezas: HashSet<String> = hs.iter().flat_map(|h| ancestors(&por_id, &h.id)).collect();
+    out.extend(desde_semillas.intersection(&hacia_cabezas).filter(|id| por_id.contains_key(id.as_str())).cloned());
     out
 }
 
@@ -153,17 +185,21 @@ fn state_path(project: &Path) -> PathBuf {
     project.join(INTERNAL_DIR).join("nube.json")
 }
 
-/// Lee el estado; si falta o está dañado devuelve el de por defecto. Crea `project_id`
-/// (16 hex) si no lo hay, sin guardarlo.
-pub fn load_state(project: &Path) -> LocalState {
-    let mut s: LocalState =
-        std::fs::read(state_path(project)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+/// Lee el estado. Si no existe devuelve uno nuevo (con `project_id` de 16 hex, sin guardarlo);
+/// si está dañado o no se puede leer, falla para no bifurcar el proyecto en la nube.
+pub fn load_state(project: &Path) -> Result<LocalState> {
+    let mut s = match std::fs::read(state_path(project)) {
+        Ok(b) => serde_json::from_slice::<LocalState>(&b)
+            .map_err(|_| anyhow::anyhow!("El archivo nube.json del proyecto está dañado; revísalo o bórralo para empezar de nuevo"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => LocalState::default(),
+        Err(e) => bail!("No se pudo leer el archivo nube.json del proyecto (dañado o inaccesible): {e}"),
+    };
     if s.project_id.is_empty() {
         let mut b = [0u8; 8];
         getrandom::fill(&mut b).expect("el generador aleatorio del sistema no está disponible");
         s.project_id = super::util::hex(&b);
     }
-    s
+    Ok(s)
 }
 
 /// Escribe de forma atómica (archivo temporal + renombrar).
@@ -214,15 +250,22 @@ pub fn prune_base_texts(project: &Path, keep: &HashSet<String>) {
     }
 }
 
+/// Resultado de `scan`: archivos incluidos y rutas omitidas por tener un nombre no admitido.
+pub struct Scan {
+    pub files: BTreeMap<String, (FileRef, PathBuf)>,
+    pub skipped: Vec<String>,
+}
+
 /// Instantánea del proyecto: ruta relativa (con `/`) -> (huella, ruta en disco). Excluye
-/// ocultos y no sigue enlaces simbólicos. Omite nombres que no superan `validate_rel_path`.
-pub fn scan(project: &Path) -> Result<BTreeMap<String, (FileRef, PathBuf)>> {
-    let mut out = BTreeMap::new();
+/// ocultos y no sigue enlaces simbólicos. Los archivos o carpetas cuyo nombre no supera
+/// `validate_rel_path` no se respaldan y se listan en `skipped`.
+pub fn scan(project: &Path) -> Result<Scan> {
+    let mut out = Scan { files: BTreeMap::new(), skipped: Vec::new() };
     scan_dir(project, "", &mut out)?;
     Ok(out)
 }
 
-fn scan_dir(dir: &Path, rel: &str, out: &mut BTreeMap<String, (FileRef, PathBuf)>) -> Result<()> {
+fn scan_dir(dir: &Path, rel: &str, out: &mut Scan) -> Result<()> {
     for e in std::fs::read_dir(dir)? {
         let e = e?;
         let name = e.file_name().to_string_lossy().into_owned();
@@ -232,14 +275,17 @@ fn scan_dir(dir: &Path, rel: &str, out: &mut BTreeMap<String, (FileRef, PathBuf)
         let ruta = if rel.is_empty() { name } else { format!("{rel}/{name}") };
         let path = e.path();
         let meta = std::fs::symlink_metadata(&path)?;
-        if meta.is_dir() {
+        if !meta.is_dir() && !meta.is_file() {
+            continue;
+        }
+        if validate_rel_path(&ruta).is_err() {
+            tracing::warn!("Respaldo en la nube: se omite «{ruta}» por tener un nombre no admitido");
+            out.skipped.push(ruta);
+        } else if meta.is_dir() {
             scan_dir(&path, &ruta, out)?;
-        } else if meta.is_file() {
-            if validate_rel_path(&ruta).is_err() {
-                continue;
-            }
+        } else {
             let data = std::fs::read(&path)?;
-            out.insert(ruta, (FileRef { sha256: sha256_hex(&data), size: data.len() as u64 }, path));
+            out.files.insert(ruta, (FileRef { sha256: sha256_hex(&data), size: data.len() as u64 }, path));
         }
     }
     Ok(())
@@ -270,12 +316,44 @@ mod tests {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, c).unwrap();
         }
-        let s = scan(p).unwrap();
+        let s = scan(p).unwrap().files;
         assert_eq!(s.keys().collect::<Vec<_>>(), ["fig/a.png", "main.tex"]);
         let (r, ruta) = &s["main.tex"];
         assert_eq!(r.sha256, sha256_hex(b"hola"));
         assert_eq!(r.size, 4);
         assert_eq!(ruta, &p.join("main.tex"));
+    }
+
+    #[test]
+    fn scan_informa_de_los_archivos_omitidos() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        for r in ["main.tex", "Q&A.tex", "notas#1/x.tex"] {
+            let f = p.join(r);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "x").unwrap();
+        }
+        let s = scan(p).unwrap();
+        assert_eq!(s.files.keys().collect::<Vec<_>>(), ["main.tex"]);
+        let mut o = s.skipped.clone();
+        o.sort();
+        assert_eq!(o, ["Q&A.tex", "notas#1"]);
+    }
+
+    #[test]
+    fn load_state_distingue_ausente_de_danado() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        assert!(load_state(p).is_ok());
+        std::fs::create_dir_all(p.join(INTERNAL_DIR)).unwrap();
+        std::fs::write(state_path(p), b"{no es json").unwrap();
+        let e = load_state(p).err().expect("debe fallar").to_string();
+        assert!(e.contains("dañado"), "{e}");
+        assert_eq!(std::fs::read(state_path(p)).unwrap(), b"{no es json");
+        // Otro error de E/S (nube.json es una carpeta) tampoco se toma por ausente.
+        std::fs::remove_file(state_path(p)).unwrap();
+        std::fs::create_dir(state_path(p)).unwrap();
+        assert!(load_state(p).is_err());
     }
 
     #[test]
@@ -322,8 +400,71 @@ mod tests {
         let k = to_keep(&cs, 20, &[]);
         assert!(k.contains("c02"));
         assert!(k.contains("rama") && k.contains("c25"));
-        assert!(!k.contains("c01") && !k.contains("c03"));
+        // Conserva la cadena entre el punto de bifurcación y las cabezas; solo cae lo anterior.
+        assert!(!k.contains("c01") && k.contains("c03"));
         assert!(to_keep(&cs, 20, &["c01".to_string()]).contains("c01"));
+    }
+
+    fn lineal(n: u64) -> Vec<Commit> {
+        let mut cs = vec![commit("c01", &[], 1)];
+        for i in 2..=n {
+            let padre = format!("c{:02}", i - 1);
+            cs.push(commit(&format!("c{i:02}"), &[padre.as_str()], i));
+        }
+        cs
+    }
+
+    fn retenidos(cs: &[Commit], k: &HashSet<String>) -> Vec<Commit> {
+        cs.iter().filter(|c| k.contains(&c.id)).cloned().collect()
+    }
+
+    fn ids_heads(cs: &[Commit]) -> Vec<String> {
+        heads(cs).iter().map(|c| c.id.clone()).collect()
+    }
+
+    #[test]
+    fn to_keep_mantiene_el_grafo_conectado() {
+        let cs = lineal(25);
+        let k = to_keep(&cs, 20, &["c03".to_string()]);
+        let r = retenidos(&cs, &k);
+        assert_eq!(ids_heads(&r), ids_heads(&cs));
+        assert_eq!(common_ancestor(&r, "c25", "c03").unwrap().id, "c03");
+        assert!(k.contains("c04"));
+    }
+
+    #[test]
+    fn to_keep_es_idempotente_en_grafo_con_rama() {
+        let mut cs = lineal(25);
+        cs.push(commit("rama", &["c02"], 3));
+        let k = to_keep(&cs, 20, &[]);
+        let r = retenidos(&cs, &k);
+        assert_eq!(ids_heads(&r), ids_heads(&cs));
+        let k2 = to_keep(&r, 20, &[]);
+        assert!(r.iter().all(|c| k2.contains(&c.id)));
+        assert!(k2.contains("c02"));
+        assert_eq!(common_ancestor(&r, "c25", "rama").unwrap().id, "c02");
+    }
+
+    #[test]
+    fn validate_commit_valida_ids_mayusculas_y_conflictos_de_ruta() {
+        let sha = "a".repeat(64);
+        let mut base = commit("0000000001-dev-abcdef01", &["0000000000-dev-abcdef01"], 1);
+        base.files.insert("a.tex".into(), FileRef { sha256: sha.clone(), size: 1 });
+        assert!(validate_commit(&base).is_ok());
+        for id in ["", "../x", "A/B", "a b", &"a".repeat(81)] {
+            let mut c = base.clone();
+            c.id = id.into();
+            assert!(validate_commit(&c).is_err(), "id {id:?}");
+            let mut c = base.clone();
+            c.parents = vec![id.into()];
+            assert!(validate_commit(&c).is_err(), "padre {id:?}");
+        }
+        let mut c = base.clone();
+        c.files.insert("A.tex".into(), FileRef { sha256: sha.clone(), size: 1 });
+        assert!(validate_commit(&c).is_err(), "mayúsculas");
+        let mut c = base.clone();
+        c.files.insert("a.tex/b".into(), FileRef { sha256: sha, size: 1 });
+        assert!(validate_commit(&c).is_err(), "archivo y carpeta");
     }
 
     #[test]
@@ -339,13 +480,13 @@ mod tests {
     fn estado_y_textos_base_round_trip() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
-        let s = load_state(p);
+        let s = load_state(p).unwrap();
         assert_eq!(s.project_id.len(), 16);
         assert!(!state_path(p).exists());
         let mut s2 = s.clone();
         s2.bases.insert("d1".into(), "c1".into());
         save_state(p, &s2).unwrap();
-        let l = load_state(p);
+        let l = load_state(p).unwrap();
         assert_eq!(l.project_id, s.project_id);
         assert_eq!(l.bases["d1"], "c1");
         let sha = sha256_hex(b"t");
