@@ -767,6 +767,9 @@ pub fn download_names(name: &str) -> impl Iterator<Item = String> {
         .filter(|n| paths::validate_project_name(n).is_ok())
 }
 
+/// Error al bajar un proyecto cuyas cabezas chocan en la nube.
+pub const DOWNLOAD_CONFLICT: &str = "El proyecto tiene cambios en conflicto en la nube; ábrelo primero en el equipo que lo respaldó, resuelve los conflictos allí y vuelve a bajarlo";
+
 /// Baja un proyecto en la carpeta `root/nombre`, que se crea aquí. `Ok(false)` si ya existe
 /// (no se toca). Quien llama tiene el cerrojo de ese nombre mientras tanto.
 pub async fn download_as(root: &Path, project_id: &str, nombre: &str, ctx: &Ctx<'_>) -> Result<bool> {
@@ -785,7 +788,14 @@ pub async fn download_as(root: &Path, project_id: &str, nombre: &str, ctx: &Ctx<
     }
     let ctx_sync = Ctx { targets: ctx.targets, sync: true, device: ctx.device, device_name: ctx.device_name };
     let rep = sync_project(&dir, nombre, &ctx_sync).await;
-    if let Outcome::Error { message } = rep.outcome {
+    let fallo = match rep.outcome {
+        Outcome::Error { message } => Some(message),
+        // Con las cabezas en conflicto no se escribe nada: quedaría una carpeta vacía que,
+        // borrada con la nube, marcaría como borrado el proyecto de verdad.
+        Outcome::Conflict { .. } => Some(DOWNLOAD_CONFLICT.to_string()),
+        _ => None,
+    };
+    if let Some(message) = fallo {
         // La carpeta la creó esta llamada: solo contiene lo que se acaba de bajar.
         let _ = std::fs::remove_dir_all(&dir);
         bail!(message);

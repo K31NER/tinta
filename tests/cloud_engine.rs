@@ -1078,3 +1078,21 @@ async fn limpieza_solo_guarda_el_pdf_de_los_commits_recientes() {
     let rep = sync_project(&pc.dir(), "tesis", &pc.sin_sync(&t)).await;
     assert!(matches!(rep.outcome, Outcome::Uploaded { .. }), "{rep:?}");
 }
+
+#[tokio::test]
+async fn descargar_un_proyecto_en_conflicto_no_deja_carpeta() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    pc.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS en pc"));
+    assert!(matches!(pc.sync(&t).await, Outcome::Uploaded { .. }));
+    // Sin sincronizar, cel sube sobre su base: dos cabezas que chocan en la misma línea.
+    cel.escribir("main.tex", cambiar_linea(DIEZ, 2, "DOS en cel"));
+    let r = sync_project(&cel.dir(), "tesis", &cel.sin_sync(&t)).await.outcome;
+    assert!(matches!(r, Outcome::Uploaded { .. }), "{r:?}");
+    let otro = Equipo::new("tab", "Tableta");
+    let e = download(&otro.root, &pc.pid(), &otro.ctx(&t)).await.unwrap_err();
+    assert!(format!("{e:#}").contains("conflicto"), "{e:#}");
+    assert!(!otro.dir().exists(), "no queda una carpeta vacía");
+    assert_eq!(std::fs::read_dir(&otro.root).unwrap().count(), 0);
+}
