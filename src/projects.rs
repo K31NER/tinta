@@ -288,6 +288,9 @@ pub fn trash(root: &Path, name: &str) -> Result<()> {
 
 /// Papelera del sistema. En macOS con `NSFileManager`, no con Finder por AppleScript: no pide
 /// permiso para controlar Finder y no se queda colgado (en el CI tardaba 120 s y fallaba).
+/// En Android no hay papelera: allí los proyectos son una copia de la nube (solo lectura), así
+/// que se borran sin más.
+#[cfg(not(target_os = "android"))]
 fn to_recycle_bin(p: &Path) -> std::result::Result<(), trash::Error> {
     #[cfg(target_os = "macos")]
     {
@@ -300,4 +303,9 @@ fn to_recycle_bin(p: &Path) -> std::result::Result<(), trash::Error> {
     {
         trash::delete(p)
     }
+}
+
+#[cfg(target_os = "android")]
+fn to_recycle_bin(p: &Path) -> std::io::Result<()> {
+    if p.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }
 }

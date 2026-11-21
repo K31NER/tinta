@@ -17,6 +17,8 @@ use super::merge::{self, Chunk, Pick};
 use super::util::sha256_hex;
 use crate::paths;
 
+pub use super::viewer::{view_download, view_download_as, view_sync};
+
 /// Un destino de respaldo.
 pub struct Target {
     pub id: String,
@@ -49,6 +51,15 @@ pub struct SyncReport {
     pub outcome: Outcome,
     pub skipped: Vec<String>,
     pub target_errors: Vec<(String, String)>,
+    /// Modo visor: el principal tiene varias cabezas y se muestra la más reciente.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub several_heads: bool,
+}
+
+impl SyncReport {
+    pub(crate) fn new(outcome: Outcome) -> Self {
+        Self { outcome, skipped: Vec::new(), target_errors: Vec::new(), several_heads: false }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -77,7 +88,7 @@ pub const NEWER_FORMAT: &str = "Este destino usa un formato más nuevo de Tinta;
 /// Lee `tinta/formato.json` del destino: `Ok(true)` si está y esta versión lo entiende,
 /// `Ok(false)` si falta. Si es de una versión más nueva o está dañado, falla (y quien llama no
 /// escribe ni borra nada en ese destino; el archivo nunca se sobrescribe).
-async fn check_format(b: &dyn Backend) -> Result<bool> {
+pub(crate) async fn check_format(b: &dyn Backend) -> Result<bool> {
     #[derive(Deserialize)]
     struct Formato {
         version: u64,
@@ -153,7 +164,7 @@ pub async fn sync_project(dir: &Path, name: &str, ctx: &Ctx<'_>) -> SyncReport {
 /// Como `sync_project`; `en_editor`: el proyecto tiene archivos abiertos en el editor (ya
 /// guardados por quien llama). Así, si lo borraron en otro equipo, no va a la papelera.
 pub async fn sync_project_open(dir: &Path, name: &str, ctx: &Ctx<'_>, en_editor: bool) -> SyncReport {
-    let mut rep = SyncReport { outcome: Outcome::UpToDate, skipped: Vec::new(), target_errors: Vec::new() };
+    let mut rep = SyncReport::new(Outcome::UpToDate);
     rep.outcome = match run(dir, name, ctx, None, en_editor, &mut rep).await {
         Ok(o) => o,
         Err(e) => Outcome::Error { message: format!("{e:#}") },
@@ -197,7 +208,7 @@ pub async fn conflict_object(dir: &Path, ctx: &Ctx<'_>, sha: &str) -> Result<Opt
 ///
 /// Se serializa con el resto de trabajos del proyecto (ver `sync_project`).
 pub async fn resolve(dir: &Path, name: &str, ctx: &Ctx<'_>, res: &[Resolution], seen: &[FileConflict]) -> Result<Outcome> {
-    let mut rep = SyncReport { outcome: Outcome::UpToDate, skipped: Vec::new(), target_errors: Vec::new() };
+    let mut rep = SyncReport::new(Outcome::UpToDate);
     // Quien resuelve está trabajando en el proyecto: si lo borraron en otro equipo, no se tira.
     run(dir, name, ctx, Some((res, seen)), true, &mut rep).await
 }

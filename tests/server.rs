@@ -15,6 +15,7 @@ fn app() -> (tempfile::TempDir, axum::Router) {
         compile_timeout_secs: 60,
         max_upload_bytes: 1024,
         tex_check: true,
+        mobile: false,
     };
     let st = server::build_state(cfg).unwrap();
     (t, server::local_router(st))
@@ -110,7 +111,7 @@ async fn serves_embedded_frontend() {
 #[tokio::test]
 async fn rename_and_delete_projects() {
     let t = tempfile::tempdir().unwrap();
-    let cfg = Config { dir: t.path().to_path_buf(), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1024, tex_check: true };
+    let cfg = Config { dir: t.path().to_path_buf(), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1024, tex_check: true, mobile: false };
     let st = server::build_state(cfg).unwrap();
     let app = server::local_router(st.clone());
     for n in ["tesis", "otro"] {

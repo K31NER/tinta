@@ -19,7 +19,7 @@ const PDF: &[u8] = b"%PDF-1.4\n% paper de prueba\n";
 
 fn state() -> (tempfile::TempDir, Shared) {
     let t = tempfile::tempdir().unwrap();
-    let cfg = Config { dir: t.path().to_path_buf(), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let cfg = Config { dir: t.path().to_path_buf(), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true, mobile: false };
     (t, server::build_state(cfg).unwrap())
 }
 

@@ -32,7 +32,7 @@ pub async fn start() -> TestServer {
     let proj = projects::create(&root, "p").unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let cfg = Config { dir: root, port, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let cfg = Config { dir: root, port, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true, mobile: false };
     let state = server::build_state(cfg).unwrap();
     let watcher = tinta::collab::watch::spawn(state.root.clone(), state.collab.clone()).unwrap();
     let app = server::local_router(state);

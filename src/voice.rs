@@ -274,7 +274,7 @@ fn cached_weights() -> Option<PathBuf> {
 
 async fn download_weights() -> Result<Vec<u8>> {
     let fail = |e: &dyn std::fmt::Display| anyhow!("No pude descargar el modelo de voz (17 MB): {e}. Revisa la conexión e inténtalo otra vez.");
-    let resp = reqwest::Client::new().get(WEIGHTS_URL).send().await.map_err(|e| fail(&e))?;
+    let resp = crate::http::client().get(WEIGHTS_URL).send().await.map_err(|e| fail(&e))?;
     if !resp.status().is_success() {
         return Err(fail(&resp.status()));
     }
@@ -310,8 +310,8 @@ fn worker(engine: &Path, weights: &Path) -> Result<()> {
         Ok(())
     };
     type Load = unsafe extern "C" fn(*const u8, u64) -> i32;
-    type Transcribe = unsafe extern "C" fn(*const f32, i32, *const i8, *const i8, i32, *mut u8, i32) -> i32;
-    type LastError = unsafe extern "C" fn() -> *const i8;
+    type Transcribe = unsafe extern "C" fn(*const f32, i32, *const std::ffi::c_char, *const std::ffi::c_char, i32, *mut u8, i32) -> i32;
+    type LastError = unsafe extern "C" fn() -> *const std::ffi::c_char;
 
     // SAFETY: el motor es el de `vendor/whistle` (SHA-256 comprobado en `prepare`) y
     // las firmas son las que usa el paquete oficial de Python (ctypes).

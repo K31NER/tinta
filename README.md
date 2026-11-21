@@ -1,6 +1,6 @@
 # Tinta
 
-Editor LaTeX **local, colaborativo y open source**. Es un único programa para Windows y macOS que:
+Editor LaTeX **local, colaborativo y open source**. Es un único programa para Windows y macOS (con una app para Android que muestra tus proyectos de la nube) que:
 
 - abre un editor en el navegador (`http://127.0.0.1:4646`) con resaltado de LaTeX y vista previa del PDF;
 - compila con [Tectonic](https://tectonic-typesetting.github.io) cada vez que guardas, sin instalar una distribución TeX completa;
@@ -8,6 +8,13 @@ Editor LaTeX **local, colaborativo y open source**. Es un único programa para W
 - guarda todo en carpetas normales de tu disco, así que puedes editar los mismos archivos con otras herramientas (VS Code, Claude Code, git…) y Tinta incorpora los cambios sin perder lo que estéis escribiendo.
 
 Tus documentos no salen de tu ordenador salvo mientras haya una invitación activa, y en ese caso solo el proyecto al que invitaste.
+
+<p align="center">
+  <a href="https://github.com/K31NER/tinta/releases/latest"><img alt="Descargar para Windows" src="https://img.shields.io/badge/Windows-Descargar-0078D6?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yIDMuNSAxMCAyLjR2OC4xSDJ6TTExIDIuMyAyMiAuOHY5LjdIMTF6TTIgMTEuNWg4djguMUwyIDE4LjV6TTExIDExLjVoMTF2OS43bC0xMS0xLjV6Ii8+PC9zdmc+"></a>
+  <a href="https://github.com/K31NER/tinta/releases/latest/download/Tinta_macos-arm64.dmg"><img alt="Descargar para macOS con Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/K31NER/tinta/releases/latest/download/Tinta_macos-x64.dmg"><img alt="Descargar para macOS con Intel" src="https://img.shields.io/badge/macOS-Intel-555555?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/K31NER/tinta/releases/latest"><img alt="Descargar para Android" src="https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
+</p>
 
 ---
 
@@ -48,6 +55,15 @@ Sigue necesitando `tectonic`, y `cloudflared` para invitar (ver *Requisitos*). E
 - **Si el puerto 4646 está ocupado** (por ejemplo, porque `tinta` está abierto en una terminal), la app usa el siguiente puerto libre.
 - **El botón de descargar** guarda el PDF en tu carpeta *Descargas* y lo abre; **Exportar** guarda ahí el `.zip` y lo señala en el Explorador o el Finder. Lo escribe Tinta directamente, sin pasar por la descarga del WebView.
 
+### App para Android (solo ver)
+
+**`Tinta_x.y.z_android-arm64.apk`** (unos 25 MB, teléfonos ARM64 con Android 8 o superior) sirve para **leer en el celular los proyectos que respaldas en la nube** desde el PC. No compila ni edita: no necesita Tectonic, porque el PDF viene de la nube con cada respaldo.
+
+- **Instalarla:** abre el `.apk` en el teléfono y permite *instalar apps de origen desconocido* cuando Android lo pida.
+- **Conectarla:** en la pestaña **Nube**, añade el mismo destino que usas en el PC (por ejemplo Backblaze B2, con su región, bucket y claves). Los proyectos se bajan solos, al abrir la app, cada 15 minutos y con **Sincronizar**.
+- **Proyectos:** buscador, y en cada proyecto las pestañas **PDF** (zoom con dos dedos, buscar y **Compartir**, que abre el menú de Android para mandarlo o guardarlo en Archivos o Drive) y **Archivos** (los `.tex`, `.bib` e imágenes, en solo lectura).
+- **Solo baja:** el teléfono nunca sube cambios ni borra nada en la nube. Si borras un proyecto en el PC con «Borrarlo también de la nube», el teléfono quita su copia en la siguiente sincronización. Sin internet se siguen viendo las copias ya bajadas. Un proyecto que ya no está en la nube (por ejemplo, porque lo borraste a mano del bucket) muestra **Quitar del teléfono**.
+
 ### Programa de terminal: binario ya compilado
 
 Descarga el paquete de tu sistema desde la página **Releases** del repositorio (o, si aún no hay release, desde los artefactos de la última ejecución de *Actions*):
@@ -81,6 +97,14 @@ cd desktop && ../web/node_modules/.bin/tauri build
 ```
 
 En macOS, la app de escritorio necesita las herramientas de línea de comandos de Xcode (`xcode-select --install`).
+
+**APK de Android:** necesita además el JDK 17, el SDK y el NDK de Android (`ANDROID_HOME` y `NDK_HOME`) y el destino de Rust `aarch64-linux-android` (`rustup target add aarch64-linux-android`). Después:
+
+```sh
+mobile/build-apk.sh   # deja mobile/apk/Tinta_x.y.z_android-arm64.apk
+```
+
+El APK se firma con la clave de `~/.tinta-android/keystore.properties` (`storeFile`, `keyAlias`, `password`), que no va en el repositorio. En Windows, si no está activado el *Modo de programador*, el script copia la biblioteca en vez de enlazarla.
 
 El frontend (CodeMirror, Yjs, PDF.js) se empaqueta dentro del binario: no se usa ningún CDN en tiempo de ejecución.
 

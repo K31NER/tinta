@@ -51,7 +51,12 @@ pub struct Compiler {
     /// Resultado de la validación de seguridad por archivo de la copia aislada,
     /// con el hash de su contenido: lo que no cambió no se vuelve a analizar.
     checked: Arc<Mutex<HashMap<PathBuf, (u64, Vec<texcheck::Violation>)>>>,
+    /// En el teléfono no se compila (ver `disable`).
+    disabled: std::sync::atomic::AtomicBool,
 }
+
+/// Mensaje al pedir una compilación en el teléfono.
+pub const NO_COMPILE_MOBILE: &str = "No se compila en el teléfono";
 
 /// Archivos intermedios de LaTeX que se reaprovechan entre compilaciones.
 const SEED_EXT: &[&str] = &["aux", "out", "toc", "lof", "lot", "loa", "lol", "bbl", "nav", "snm", "vrb"];
@@ -94,6 +99,7 @@ pub fn build_dir(project: &Path) -> PathBuf {
 impl Compiler {
     pub fn new(timeout: Duration, tex_check: bool) -> Self {
         Self {
+            disabled: std::sync::atomic::AtomicBool::new(false),
             locks: Mutex::new(HashMap::new()),
             timeout,
             tex_check,
@@ -145,9 +151,22 @@ impl Compiler {
         self.locks.lock().unwrap().entry(project.to_path_buf()).or_default().clone()
     }
 
+    /// App del teléfono: no hay TeX y el PDF viene de la nube. Nunca se ejecuta Tectonic ni
+    /// se toca la carpeta de salida (ni siquiera por la compilación automática).
+    pub fn disable(&self) {
+        self.disabled.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.disabled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Compila el proyecto. Solo una compilación a la vez por proyecto: las
     /// siguientes esperan su turno.
     pub async fn compile(&self, project: &Path) -> CompileResult {
+        if self.is_disabled() {
+            return CompileResult::fail(NO_COMPILE_MOBILE, Instant::now());
+        }
         let lock = self.lock_for(project);
         let _guard = lock.lock().await;
         let started = Instant::now();

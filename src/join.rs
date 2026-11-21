@@ -73,7 +73,7 @@ pub fn free_project_name(root: &Path, name: &str) -> String {
 /// Descarga el .zip del proyecto (con la sesión del invitado, en `cookies`) y lo
 /// importa en `root` con un nombre libre. Devuelve el nombre del proyecto nuevo.
 pub async fn clone_into(export: &Url, cookies: &str, root: &Path) -> Result<String> {
-    let client = reqwest::Client::builder()
+    let client = crate::http::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let mut res = client

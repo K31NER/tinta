@@ -26,7 +26,7 @@ percent-encoding = "2.3.2"
 regex = "1.13.1"
 # Cliente HTTP para OpenRouter (asistente de IA). TLS del sistema operativo: no
 # añade una librería criptográfica propia.
-reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["stream", "json"] }
 rust-embed = "8.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -41,7 +41,6 @@ toml = "1.2.1"
 tower-http = { version = "0.7.1", features = ["fs", "set-header", "trace"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-trash = "5.3.0"
 yrs = { version = "0.28.1", features = ["sync"] }
 zip = { version = "9.5.0", default-features = false, features = ["deflate"] }
 
@@ -54,8 +53,18 @@ tokio-tungstenite = "0.30.0"
 tower = { version = "0.5.3", features = ["util"] }
 zip = { version = "9.5.0", default-features = false, features = ["deflate"] }
 
+# TLS: el del sistema operativo en escritorio; en Android, rustls con ring (compila solo con
+# el NDK, sin OpenSSL ni cmake) y los certificados raíz del propio Android.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+trash = "5.3.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
 [target."cfg(windows)".dependencies]
 win32job = "2.0.3"
 
 [workspace]
-members = ["desktop"]
+members = ["desktop", "mobile"]

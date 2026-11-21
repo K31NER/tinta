@@ -54,7 +54,7 @@ impl WebDavBackend {
             cfg.url.push('/');
         }
         let cred = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", cfg.user, cfg.password));
-        let http = reqwest::Client::builder()
+        let http = crate::http::builder()
             .timeout(Duration::from_secs(300))
             .connect_timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())

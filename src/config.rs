@@ -23,6 +23,9 @@ pub struct Config {
     /// Si es `true` (por defecto), se valida el código TeX antes de compilar
     /// para impedir lecturas fuera del proyecto. Ver README.
     pub tex_check: bool,
+    /// App del teléfono: no se compila (no hay TeX; el PDF viene de la nube) y la nube va en
+    /// modo visor (solo baja). En escritorio y en la terminal, siempre `false`.
+    pub mobile: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -67,6 +70,7 @@ impl Config {
             compile_timeout_secs: file.compile_timeout_secs.unwrap_or(60),
             max_upload_bytes: file.max_upload_mb.unwrap_or(20) * 1024 * 1024,
             tex_check: file.tex_check.unwrap_or(true),
+            mobile: false,
         })
     }
 }

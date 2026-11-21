@@ -372,3 +372,98 @@ async fn crear_el_hub_avisa_de_proyecto_abierto() {
     collab.hub(t.path());
     assert_eq!(*avisos.lock().unwrap(), vec![t.path().to_path_buf()], "una vez, al crearlo");
 }
+
+/// Backend que solo deja leer: cualquier escritura o borrado es un fallo de la prueba.
+struct SoloLectura(Arc<MemBackend>);
+
+impl Backend for SoloLectura {
+    fn put<'a>(&'a self, key: &'a str, _data: Vec<u8>) -> BoxFut<'a, ()> {
+        panic!("el visor intentó escribir «{key}» en la nube")
+    }
+    fn get<'a>(&'a self, key: &'a str) -> BoxFut<'a, Option<Vec<u8>>> {
+        self.0.get(key)
+    }
+    fn exists<'a>(&'a self, key: &'a str) -> BoxFut<'a, bool> {
+        self.0.exists(key)
+    }
+    fn list<'a>(&'a self, prefix: &'a str) -> BoxFut<'a, Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFut<'a, ()> {
+        panic!("el visor intentó borrar «{key}» de la nube")
+    }
+}
+
+/// Espera (hasta 5 s) a que se cumpla `f`.
+async fn esperar(mut f: impl FnMut() -> bool) -> bool {
+    for _ in 0..100 {
+        if f() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn el_visor_baja_al_arrancar_y_trae_los_cambios_sin_escribir_en_la_nube() {
+    let mem = MemBackend::new();
+    let pc = Equipo::new(mem.clone(), Mode::Manual, false);
+    let tesis = pc.crear("tesis");
+    std::fs::write(tesis.join("cap1.tex"), "uno\n").unwrap();
+    std::fs::create_dir_all(tesis.join(".tinta/build")).unwrap();
+    std::fs::write(tesis.join(".tinta/build/main.pdf"), "%PDF-1.5\nuno\n%%EOF\n").unwrap();
+    pc.cloud.sync_now(None).await.unwrap();
+
+    // El teléfono: horario manual y sin sincronizar guardados; el visor baja igualmente.
+    let tel = Equipo::new(Arc::new(SoloLectura(mem.clone())), Mode::Manual, false);
+    tel.cloud.set_viewer(true);
+    let antes = mem.keys();
+    let stop = tel.arrancar();
+    let cap1 = tel.root.join("tesis").join("cap1.tex");
+    assert!(esperar(|| cap1.is_file()).await, "el proyecto de la nube se baja solo al arrancar");
+    let pdf = tel.root.join("tesis/.tinta/build/main.pdf");
+    assert!(esperar(|| pdf.is_file()).await, "con su PDF");
+    let st = tel.cloud.status();
+    assert_eq!(st["viewer"], true);
+
+    // Cambios en el escritorio: «Sincronizar» los trae.
+    std::fs::write(tesis.join("cap1.tex"), "dos\n").unwrap();
+    pc.cloud.sync_now(None).await.unwrap();
+    let antes_2 = mem.keys();
+    tel.cloud.sync_now(None).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&cap1).unwrap(), "dos\n");
+    assert_eq!(tel.cloud.status()["projects"]["tesis"]["state"], "pulled");
+
+    // Guardar no programa nada y una vuelta más deja todo igual.
+    tel.cloud.saved(&tel.root.join("tesis"));
+    assert_eq!(tel.cloud.status()["pending"], serde_json::json!([]));
+    tel.cloud.sync_now(Some("tesis".into())).await.unwrap();
+    assert_eq!(tel.cloud.status()["projects"]["tesis"]["state"], "up_to_date");
+    assert_eq!(mem.keys(), antes_2);
+    assert!(antes.iter().all(|k| antes_2.contains(k)));
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn el_visor_avisa_de_varias_cabezas() {
+    let mem = MemBackend::new();
+    let a = Equipo::new(mem.clone(), Mode::Manual, true);
+    let tesis = a.crear("tesis");
+    a.cloud.sync_now(None).await.unwrap();
+    let b = Equipo::new(mem.clone(), Mode::Manual, true);
+    b.cloud.sync_now(None).await.unwrap();
+    // Sin sincronizar, cada uno sube su cambio sobre la misma base: dos cabezas.
+    a.cloud.store.set_schedule(Mode::Manual, 5, false).unwrap();
+    b.cloud.store.set_schedule(Mode::Manual, 5, false).unwrap();
+    std::fs::write(tesis.join("a.tex"), "a\n").unwrap();
+    std::fs::write(b.root.join("tesis").join("b.tex"), "b\n").unwrap();
+    a.cloud.sync_now(None).await.unwrap();
+    b.cloud.sync_now(None).await.unwrap();
+
+    let tel = Equipo::new(Arc::new(SoloLectura(mem.clone())), Mode::Manual, false);
+    tel.cloud.set_viewer(true);
+    tel.cloud.sync_now(None).await.unwrap();
+    let p = &tel.cloud.status()["projects"]["tesis"];
+    assert_eq!(p["several_heads"], true, "{p}");
+}

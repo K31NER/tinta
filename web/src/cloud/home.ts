@@ -47,8 +47,9 @@ function projectState(st: CloudProjectStatus | undefined, excluded: boolean): { 
   return { text: "Pendiente", tone: "muted" };
 }
 
-/** Panel de la nube para la portada. `projects` da los nombres de los proyectos de aquí. */
-export function cloudPane(opts: { projects: () => string[]; onChange: () => void }) {
+/** Panel de la nube para la portada. `projects` da los nombres de los proyectos de aquí.
+ *  `phone`: solo destinos y añadir uno (el teléfono baja solo; no hay programa ni lista de proyectos). */
+export function cloudPane(opts: { projects: () => string[]; onChange: () => void; phone?: boolean }) {
   let data: CloudOverview | null = null;
   let remotes: RemoteProject[] = [];
   let remotesError = "";
@@ -87,7 +88,7 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
     data = await getCloud();
   };
   const reloadRemotes = async () => {
-    if (!dests().length) { remotes = []; remotesError = ""; return; }
+    if (opts.phone || !dests().length) { remotes = []; remotesError = ""; return; }
     try { remotes = await listRemoteProjects(); remotesError = ""; } catch (e) { remotesError = (e as Error).message; }
   };
   /** Vuelve a leer el estado y repinta (y la barra lateral, por el número de destinos). */
@@ -103,8 +104,8 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
     let line: HTMLElement;
     if (t) line = h("span", { class: `cloud-state ${t.ok ? "ok" : "error"}` }, t.text);
     else if (st?.error) line = h("span", { class: "cloud-state error" }, `Error: ${st.error}`);
-    else if (st?.last_ok) line = h("span", { class: "cloud-state ok" }, `Último respaldo ${ago(st.last_ok)}`);
-    else line = h("span", { class: "cloud-state muted" }, "Pendiente: aún no se ha respaldado nada aquí");
+    else if (st?.last_ok) line = h("span", { class: "cloud-state ok" }, `${opts.phone ? "Última sincronización" : "Último respaldo"} ${ago(st.last_ok)}`);
+    else line = h("span", { class: "cloud-state muted" }, opts.phone ? "Pendiente: aún no se ha sincronizado" : "Pendiente: aún no se ha respaldado nada aquí");
     const busy = (b: HTMLButtonElement, run: () => Promise<void>) => () => void act(b, run);
     const key = (k: string) => `d:${d.id}:${k}`;
     const probar = h("button", { class: "btn small", "data-key": key("probar") }, "Probar") as HTMLButtonElement;
@@ -306,14 +307,14 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
     err, alert,
     section("Tus destinos", destList),
     section("Añadir un destino", provGrid, form),
-    section("Cuándo respaldar",
+    opts.phone ? null : section("Cuándo respaldar",
       h("div", { class: "cloud-row" }, modeSeg, intervalSel),
       deviceLine,
       h("div", { class: "cloud-row" },
         h("label", { class: "cloud-check" }, syncBox, h("span", {}, "Sincronizar: traer también los cambios hechos en otros equipos")),
         h("span", { class: "spacer" }),
         backupBtn)),
-    section("Proyectos", projList));
+    opts.phone ? null : section("Proyectos", projList));
 
   function paint() {
     if (!data) return;

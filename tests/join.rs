@@ -14,7 +14,7 @@ async fn host() -> (tempfile::TempDir, server::Shared, String) {
     let root = paths::canonical(t.path()).unwrap();
     let dir = projects::create(&root, "Mi tesis").unwrap();
     std::fs::write(dir.join("capitulo.tex"), "Hola desde el anfitrión.\n").unwrap();
-    let cfg = Config { dir: root, port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let cfg = Config { dir: root, port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true, mobile: false };
     let st = server::build_state(cfg).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();

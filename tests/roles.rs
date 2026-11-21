@@ -22,7 +22,7 @@ fn state() -> (tempfile::TempDir, Shared) {
     let dir = projects::create(&root, "tesis").unwrap();
     std::fs::create_dir_all(dir.join("figuras")).unwrap();
     std::fs::write(dir.join("figuras/foto.png"), b"\x89PNG falso").unwrap();
-    let cfg = Config { dir: root, port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let cfg = Config { dir: root, port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true, mobile: false };
     let st = server::build_state(cfg).unwrap();
     st.set_public_host(Some(PUBLIC.into()));
     (t, st)

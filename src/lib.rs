@@ -6,6 +6,7 @@ pub mod compile;
 pub mod config;
 pub mod deps;
 pub mod history;
+pub mod http;
 pub mod import;
 pub mod join;
 pub mod library;
