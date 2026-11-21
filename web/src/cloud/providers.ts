@@ -2,7 +2,8 @@
 //
 // Logos de Backblaze, Cloudflare, Wasabi y Nextcloud: Simple Icons 16.38.0
 // (https://simpleicons.org, CC0 1.0). Amazon S3 y Koofr llevan un icono neutro propio
-// (Simple Icons ya no trae el de AWS, a petición de la marca, y nunca tuvo el de Koofr). Las marcas son de sus dueños; el logo solo identifica el servicio.
+// (Simple Icons ya no trae el de AWS, a petición de la marca, y nunca tuvo el de Koofr).
+// Las marcas son de sus dueños; el logo solo identifica el servicio.
 // El color de marca va como `fill` del propio SVG (es contenido, no tema).
 import { icons } from "../icons.ts";
 

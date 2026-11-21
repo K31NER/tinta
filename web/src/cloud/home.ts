@@ -82,6 +82,8 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
     err.textContent = "";
     try { await run(); } catch (e) { fail(e); } finally { inFlight--; }
     el.disabled = false;
+    // Tras una acción se repinta siempre: su control pudo quedar con otro texto («Probando…»).
+    lastSig = "";
     paint();
   };
   const settings = () => data?.settings;
@@ -333,7 +335,7 @@ export function cloudPane(opts: { projects: () => string[]; onChange: () => void
     const names = opts.projects();
     const sig = listsSignature({
       data, remotes, remotesError, names, now,
-      tested: [...tested].map(([id, t]) => [id, { ok: t.ok, text: t.text }]),
+      tested: [...tested],
     });
     if (sig === lastSig) return;
     lastSig = sig;

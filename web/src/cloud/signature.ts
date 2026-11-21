@@ -9,8 +9,9 @@ export interface ListsInput {
   remotesError: string;
   /** Proyectos de este equipo, en el orden en que se pintan. */
   names: string[];
-  /** Resultados vigentes de «Probar» (id del destino, resultado). */
-  tested: [string, { ok: boolean; text: string }][];
+  /** Resultados vigentes de «Probar» (id del destino, resultado y cuándo llegó: repetir la
+   *  prueba con el mismo resultado también debe repintar, para quitar «Probando…»). */
+  tested: [string, { ok: boolean; text: string; at: number }][];
   /** Ahora, en milisegundos: los textos «hace N min» cambian con el minuto. */
   now: number;
 }

@@ -55,6 +55,13 @@ test("cambia_cada_minuto_por_los_textos_hace_N_min", () => {
 
 test("cambia_con_un_resultado_de_probar", () => {
   const a = base(), b = base();
-  b.tested = [["d1", { ok: true, text: "Conexión correcta" }]];
+  b.tested = [["d1", { ok: true, text: "Conexión correcta", at: 1 }]];
+  assert.notEqual(listsSignature(a), listsSignature(b));
+});
+
+test("cambia_al_repetir_probar_con_el_mismo_resultado", () => {
+  const a = base(), b = base();
+  a.tested = [["d1", { ok: true, text: "Conexión correcta", at: 1_000_000 }]];
+  b.tested = [["d1", { ok: true, text: "Conexión correcta", at: 1_004_000 }]];
   assert.notEqual(listsSignature(a), listsSignature(b));
 });
