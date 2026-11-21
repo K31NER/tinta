@@ -225,6 +225,37 @@ async fn programa_respaldar_y_excluir() {
 }
 
 #[tokio::test]
+async fn renombrar_espera_a_la_nube_y_mueve_sus_ajustes() {
+    let (_t, st, _mem) = state(vec![]);
+    proyecto(&st, "tesis");
+    proyecto(&st, "otro");
+    respaldar(&st, "tesis").await;
+    st.cloud.store.set_excluded("tesis", true).unwrap();
+    st.cloud.store.set_excluded("otro", true).unwrap();
+    assert!(st.cloud.status()["projects"]["tesis"].is_object());
+    // Mientras una sincronización de «tesis» tiene el cerrojo, el renombrado espera.
+    let cerrojo = st.cloud.lock_project("tesis").await;
+    let st2 = st.clone();
+    let mut renombrar = tokio::spawn(async move { api(&st2, "PATCH", "/api/projects/tesis", json!({ "name": "nuevo" })).await });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut renombrar).await.is_err(),
+        "renombrar no debe correr a la vez que la sincronización"
+    );
+    assert!(st.root.join("tesis").exists());
+    drop(cerrojo);
+    let (c, v) = renombrar.await.unwrap();
+    assert_eq!(c, StatusCode::OK, "{v}");
+    assert!(!st.root.join("tesis").exists() && st.root.join("nuevo").join("main.tex").exists());
+    // «No respaldar» y el estado de la interfaz siguen al proyecto.
+    let mut ex = st.cloud.store.load().excluded;
+    ex.sort();
+    assert_eq!(ex, vec!["nuevo".to_string(), "otro".to_string()]);
+    let s = st.cloud.status();
+    assert!(s["projects"]["tesis"].is_null(), "{s}");
+    assert!(s["projects"]["nuevo"].is_object(), "{s}");
+}
+
+#[tokio::test]
 async fn remotos_y_descarga() {
     let (t, st, mem) = state(vec![]);
     // Otro equipo sube «articulo».

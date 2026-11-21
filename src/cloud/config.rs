@@ -288,6 +288,17 @@ impl CloudStore {
         })
     }
 
+    /// Un proyecto se renombró: «No respaldar» sigue al proyecto con su nombre nuevo.
+    pub fn rename_excluded(&self, old: &str, new: &str) -> Result<CloudSettings> {
+        self.modify(|s| {
+            if s.excluded.iter().any(|p| p == old) {
+                s.excluded.retain(|p| p != old && p != new);
+                s.excluded.push(new.to_string());
+            }
+            Ok(())
+        })
+    }
+
     pub fn set_ignored(&self, project_id: &str, ignored: bool) -> Result<CloudSettings> {
         self.modify(|s| {
             s.ignored.retain(|p| p != project_id);

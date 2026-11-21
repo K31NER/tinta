@@ -446,6 +446,28 @@ async fn borrado_en_otro_equipo_va_a_la_papelera() {
 }
 
 #[tokio::test]
+async fn proyecto_vacio_no_se_sube() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    let pid = pc.pid();
+    let n = b.keys().len();
+    // Carpeta fantasma: solo queda `.tinta/` (p. ej. recreada tras renombrar el proyecto).
+    std::fs::remove_file(pc.dir().join("main.tex")).unwrap();
+    let r = pc.sync(&t).await;
+    assert!(matches!(&r, Outcome::Error { message } if message.contains("quedó vacío")), "{r:?}");
+    assert_eq!(b.keys().len(), n, "no se sube un commit vacío");
+    assert_eq!(commits(&b, &pid).await.len(), 1);
+    // El otro equipo conserva sus archivos.
+    assert_eq!(cel.sync(&t).await, Outcome::UpToDate);
+    assert_eq!(cel.leer("main.tex"), DIEZ);
+    // Tampoco sin sincronizar.
+    let r = sync_project(&pc.dir(), "tesis", &pc.sin_sync(&t)).await.outcome;
+    assert!(matches!(&r, Outcome::Error { message } if message.contains("quedó vacío")), "{r:?}");
+    assert_eq!(b.keys().len(), n);
+}
+
+#[tokio::test]
 async fn borrado_con_cambios_sin_subir_se_conserva() {
     let b = MemBackend::new();
     let t = destino(&b);

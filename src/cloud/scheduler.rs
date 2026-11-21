@@ -178,6 +178,40 @@ impl Cloud {
         m.lock_owned().await
     }
 
+    /// Un proyecto se renombró (quien llama tiene el cerrojo del nombre viejo): sus ajustes y
+    /// su estado pasan al nombre nuevo.
+    pub fn renamed(&self, old: &str, new: &str) {
+        if old == new {
+            return;
+        }
+        if self.store.load().excluded.iter().any(|p| p == old)
+            && let Err(e) = self.store.rename_excluded(old, new)
+        {
+            tracing::warn!("Respaldo en la nube: no se pudo actualizar «No respaldar» de «{old}»: {e:#}");
+        }
+        let mut g = self.lock();
+        if let Some(v) = g.projects.remove(old) {
+            g.projects.insert(new.to_string(), v);
+        }
+        if let Some(t) = g.dirty.remove(old) {
+            g.dirty.insert(new.to_string(), t);
+        }
+        if g.opened.remove(old) {
+            g.opened.insert(new.to_string());
+        }
+        if let Some(t) = g.retries.remove(old) {
+            g.retries.insert(new.to_string(), t);
+        }
+        if let Some(n) = g.proj_failures.remove(old) {
+            g.proj_failures.insert(new.to_string(), n);
+        }
+        for d in g.dests.values_mut() {
+            if d.waiting.remove(old) {
+                d.waiting.insert(new.to_string());
+            }
+        }
+    }
+
     /// Respalda ahora un proyecto (o todos con `None`, más la descarga de los nuevos si
     /// sincronizar está activo) y espera a que termine. Si ya había un trabajo en marcha, espera
     /// a la vuelta siguiente, que verá los cambios hechos mientras tanto. Los fallos de la

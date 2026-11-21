@@ -233,11 +233,28 @@ pub fn load_state(project: &Path) -> Result<LocalState> {
     Ok(s)
 }
 
-/// Escribe de forma atómica (archivo temporal + renombrar).
-fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+/// Escribe `project/<dirs…>/<file>` de forma atómica (archivo temporal + renombrar). Crea las
+/// carpetas internas que falten, pero nunca la del proyecto: si se renombró o se borró
+/// mientras tanto, falla en vez de dejar una carpeta fantasma con solo `.tinta/` dentro.
+fn write_internal(project: &Path, dirs: &[&str], file: &str, data: &[u8]) -> Result<()> {
+    if !project.is_dir() {
+        bail!("La carpeta del proyecto ya no existe (¿se renombró o se borró?)");
     }
+    let mut dir = project.to_path_buf();
+    for d in dirs {
+        dir.push(d);
+        // `create_dir` (no `create_dir_all`): si falta el padre (el proyecto), falla.
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    write_atomic(&dir.join(file), data)
+}
+
+/// Escribe de forma atómica (archivo temporal + renombrar). La carpeta ya existe.
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let mut nombre = path.file_name().unwrap_or_default().to_os_string();
     nombre.push(".tmp");
     let tmp = path.with_file_name(nombre);
@@ -250,7 +267,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 }
 
 pub fn save_state(project: &Path, s: &LocalState) -> Result<()> {
-    write_atomic(&state_path(project), &serde_json::to_vec_pretty(s)?)
+    write_internal(project, &[INTERNAL_DIR], "nube.json", &serde_json::to_vec_pretty(s)?)
 }
 
 fn base_dir(project: &Path) -> PathBuf {
@@ -261,7 +278,7 @@ pub fn save_base_text(project: &Path, sha: &str, data: &[u8]) -> Result<()> {
     if !is_sha(sha) {
         bail!("Huella no válida");
     }
-    write_atomic(&base_dir(project).join(sha), data)
+    write_internal(project, &[INTERNAL_DIR, "nube", "base"], sha, data)
 }
 
 pub fn read_base_text(project: &Path, sha: &str) -> Option<Vec<u8>> {
@@ -386,6 +403,22 @@ mod tests {
         std::fs::remove_file(state_path(p)).unwrap();
         std::fs::create_dir(state_path(p)).unwrap();
         assert!(load_state(p).is_err());
+    }
+
+    #[test]
+    fn guardar_estado_no_crea_la_carpeta_del_proyecto() {
+        // Un proyecto renombrado o borrado durante la sincronización: escribir su estado no
+        // debe dejar una carpeta fantasma con `.tinta/` dentro.
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("ya no está");
+        assert!(save_state(&p, &LocalState::default()).is_err());
+        assert!(save_base_text(&p, &sha256_hex(b"t"), b"t").is_err());
+        assert!(!p.exists());
+        // Si la carpeta existe, se crean las carpetas internas que falten.
+        std::fs::create_dir(&p).unwrap();
+        save_base_text(&p, &sha256_hex(b"t"), b"t").unwrap();
+        save_state(&p, &LocalState::default()).unwrap();
+        assert!(state_path(&p).exists());
     }
 
     #[test]

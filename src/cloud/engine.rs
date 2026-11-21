@@ -71,6 +71,9 @@ impl FileConflict {
 /// Mensaje de `resolve` cuando los conflictos ya no son los que vio el usuario (la API responde 409).
 pub const STALE: &str = "El proyecto cambió mientras tanto: revisa de nuevo los conflictos antes de aplicar";
 
+/// Error cuando el proyecto local se queda sin archivos y la nube sí los tiene.
+pub const EMPTY: &str = "El proyecto quedó vacío; no se sube para no borrarlo en otros equipos";
+
 /// Decisión del usuario para una ruta: `picks` (un `Pick` por bloque en conflicto, en orden)
 /// para texto; `binary` para un archivo binario o un borrado contra un cambio.
 #[derive(Deserialize, Clone, Debug)]
@@ -309,6 +312,12 @@ async fn run(
             format::save_state(&dir, &state)?;
         }
         return Ok(Outcome::Conflict { files: quedan });
+    }
+
+    // Un proyecto que se queda sin ningún archivo (p. ej. una carpeta recreada con solo
+    // `.tinta/` tras renombrarlo) no se sube: ese commit lo borraría en los demás equipos.
+    if folded.work.is_empty() && !state.base_files.is_empty() {
+        bail!("{EMPTY}");
     }
 
     // Escribir en disco (solo si todo lo unido está limpio).

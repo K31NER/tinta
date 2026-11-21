@@ -805,8 +805,12 @@ async fn rename_project(
 ) -> ApiResult<Json<serde_json::Value>> {
     paths::validate_project_name(body.name.trim())?;
     release(&st, &name)?;
+    // Con el cerrojo del proyecto: una sincronización a medias no vuelve a crear la carpeta
+    // vieja (ni sube desde ella) tras el renombrado.
+    let _cerrojo = st.cloud.lock_project(&name).await;
     let to = projects::rename(&st.root, &name, &body.name)?;
     let new = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    st.cloud.renamed(&name, &new);
     crate::organize::project_changed(&st.root, &name, Some(&new));
     Ok(Json(json!({ "name": new })))
 }
