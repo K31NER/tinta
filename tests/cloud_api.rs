@@ -369,6 +369,33 @@ async fn volver_a_respaldar_da_id_nuevo() {
 }
 
 #[tokio::test]
+async fn volver_a_respaldar_sube_el_pdf() {
+    let (_t, st, mem) = state(vec![]);
+    let dir = proyecto(&st, "tesis");
+    let pdf = b"%PDF-1.7\nuno\n%%EOF\n";
+    std::fs::create_dir_all(tinta::compile::build_dir(&dir)).unwrap();
+    std::fs::write(tinta::compile::build_dir(&dir).join("main.pdf"), pdf).unwrap();
+    respaldar(&st, "tesis").await;
+    assert!(format::load_state(&dir).unwrap().last_pdf.is_some());
+    let (c, v) = api(&st, "POST", "/api/nube/proyectos/tesis/volver-a-respaldar", json!({})).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let nuevo = v["project_id"].as_str().unwrap().to_string();
+    for _ in 0..200 {
+        if !format::load_state(&dir).unwrap().bases.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let prefijo = format!("tinta/proyectos/{nuevo}/");
+    let claves: Vec<String> = mem.keys().into_iter().filter(|k| k.starts_with(&prefijo)).collect();
+    assert_eq!(claves.len(), 1, "{claves:?}");
+    let commit: format::Commit = serde_json::from_slice(&mem.get(&claves[0]).await.unwrap().unwrap()).unwrap();
+    let sha = tinta::cloud::util::sha256_hex(pdf);
+    assert_eq!(commit.pdf.expect("el primer commit del id nuevo lleva el PDF").sha256, sha);
+    assert_eq!(format::load_state(&dir).unwrap().last_pdf, Some(sha));
+}
+
+#[tokio::test]
 async fn get_lista_los_proyectos_con_respaldo() {
     let (_t, st, _mem) = state(vec![]);
     let dir = proyecto(&st, "tesis");

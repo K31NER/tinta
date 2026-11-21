@@ -333,6 +333,7 @@ async fn back_up_again(State(st): State<Shared>, Path(name): Path<String>) -> Ap
         state.base_files.clear();
         state.conflict = false;
         state.unsynced_after_delete = false;
+        state.last_pdf = None;
         format::save_state(&dir, &state)?;
         state.project_id
     };

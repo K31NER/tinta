@@ -178,16 +178,52 @@ struct LocalPdf {
     data: Arc<Vec<u8>>,
 }
 
-/// `compile::build_dir(proyecto)/<principal sin .tex>.pdf`, si existe.
-fn local_pdf(dir: &Path) -> Option<LocalPdf> {
-    let main = crate::projects::main_file(dir)?;
+/// Tamaño máximo del PDF que se respalda.
+const MAX_PDF: u64 = 100 * 1024 * 1024;
+
+/// `compile::build_dir(proyecto)/<principal sin .tex>.pdf`: `Ok(None)` si no hay; `Err` si hay
+/// uno que esta vez no se sube (incompleto o demasiado grande), y entonces tampoco se da por
+/// sincronizado. Tectonic escribe el PDF en su sitio: a mitad de compilación le falta el final.
+fn local_pdf(dir: &Path) -> std::result::Result<Option<LocalPdf>, ()> {
+    let Some(main) = crate::projects::main_file(dir) else { return Ok(None) };
     let path = format!("{}.pdf", main.trim_end_matches(".tex"));
     if !format::pdf_name_ok(&path) {
-        return None;
+        return Ok(None);
     }
-    let data = std::fs::read(crate::compile::build_dir(dir).join(&path)).ok()?;
+    let archivo = crate::compile::build_dir(dir).join(&path);
+    match std::fs::metadata(&archivo) {
+        Err(_) => return Ok(None),
+        Ok(m) if m.len() > MAX_PDF => {
+            tracing::warn!("Respaldo en la nube: el PDF compilado ocupa más de 100 MB; no se sube");
+            return Err(());
+        }
+        Ok(_) => {}
+    }
+    let Ok(data) = std::fs::read(&archivo) else { return Err(()) };
+    let cola = &data[data.len().saturating_sub(1024)..];
+    if data.len() as u64 > MAX_PDF || !data.starts_with(b"%PDF-") || !cola.windows(5).any(|w| w == b"%%EOF") {
+        return Err(());
+    }
     let r = PdfRef { path, sha256: sha256_hex(&data), size: data.len() as u64 };
-    Some(LocalPdf { r, data: Arc::new(data) })
+    Ok(Some(LocalPdf { r, data: Arc::new(data) }))
+}
+
+/// Qué PDF lleva un commit nuevo. Con padre: el recién compilado (`nuevo`) o, si no hay, el
+/// del padre. Sin padre (primer commit en un destino, o su base desapareció): el local, aunque
+/// ya se hubiera subido a otro sitio.
+#[derive(Clone, Copy)]
+struct PdfSel<'a> {
+    nuevo: Option<&'a PdfRef>,
+    local: Option<&'a PdfRef>,
+}
+
+impl PdfSel<'_> {
+    fn con_padre(&self, padre: Option<&PdfRef>) -> Option<PdfRef> {
+        self.nuevo.or(padre).cloned()
+    }
+    fn sin_padre(&self) -> Option<PdfRef> {
+        self.local.cloned()
+    }
 }
 
 fn snapshot(dir: &Path) -> Result<Snapshot> {
@@ -211,8 +247,13 @@ async fn run(
     rep.skipped = skipped;
     // El PDF solo sustituye al de la nube si se compiló de nuevo desde la última sincronización;
     // si no (o no hay), el commit nuevo lleva el de su padre.
-    let pdf = local_pdf(&dir);
-    let pdf_nuevo = pdf.as_ref().map(|p| &p.r).filter(|r| state.last_pdf.as_ref() != Some(&r.sha256));
+    let pdf_leido = local_pdf(&dir);
+    let pdf_omitido = pdf_leido.is_err();
+    let pdf = pdf_leido.unwrap_or(None);
+    let pdf_sel = PdfSel {
+        nuevo: pdf.as_ref().map(|p| &p.r).filter(|r| state.last_pdf.as_ref() != Some(&r.sha256)),
+        local: pdf.as_ref().map(|p| &p.r),
+    };
     let pid = state.project_id.clone();
     let mut remote = Remote::new(primary.backend.as_ref());
 
@@ -291,11 +332,11 @@ async fn run(
             continue;
         }
         let plan = if i == 0 && unir {
-            Ok(plan_from_heads(&commits, &folded.merged, &files, pdf_nuevo))
+            Ok(plan_from_heads(&commits, &folded.merged, &files, pdf_sel))
         } else if i == 0 {
-            plan_from_base(t, &pid, state.bases.get(&t.id), &files, pdf_nuevo).await
+            plan_from_base(t, &pid, state.bases.get(&t.id), &files, pdf_sel).await
         } else {
-            secondary_plan(t, &pid, state.bases.get(&t.id), &files, pdf_nuevo).await
+            secondary_plan(t, &pid, state.bases.get(&t.id), &files, pdf_sel).await
         };
         let r = match plan {
             Ok(Plan::Nothing) => Ok(None),
@@ -350,7 +391,7 @@ async fn run(
         format::prune_base_texts(&dir, &files.values().map(|r| r.sha256.clone()).collect());
         state.base_files = files.clone();
     }
-    if primary_advanced {
+    if primary_advanced && !pdf_omitido {
         state.last_pdf = pdf.as_ref().map(|p| p.r.sha256.clone());
     }
     state.conflict = !quedan.is_empty();
@@ -461,12 +502,16 @@ enum Plan {
     Upload { parents: Vec<String>, parent_time: u64, prev: BTreeMap<String, FileRef>, pdf: Option<PdfRef> },
 }
 
-/// Principal sincronizado: los padres son las cabezas unidas. El PDF es el recién compilado
-/// (`pdf_nuevo`) o, si no hay, el de la cabeza más reciente que lleve uno.
-fn plan_from_heads(commits: &[Commit], merged: &[String], files: &BTreeMap<String, FileRef>, pdf_nuevo: Option<&PdfRef>) -> Plan {
+/// Principal sincronizado: los padres son las cabezas unidas. El PDF (ver `PdfSel`) es el
+/// recién compilado o, si no hay, el de la cabeza más reciente que lleve uno.
+fn plan_from_heads(commits: &[Commit], merged: &[String], files: &BTreeMap<String, FileRef>, pdf_sel: PdfSel<'_>) -> Plan {
     let padres: Vec<&Commit> = merged.iter().filter_map(|id| commits.iter().find(|c| &c.id == id)).collect();
     // `merged` va en orden de hora: la última cabeza es la más reciente.
-    let pdf = pdf_nuevo.or_else(|| padres.iter().rev().find_map(|c| c.pdf.as_ref())).cloned();
+    let pdf = if padres.is_empty() {
+        pdf_sel.sin_padre()
+    } else {
+        pdf_sel.con_padre(padres.iter().rev().find_map(|c| c.pdf.as_ref()))
+    };
     if let [h] = padres[..]
         && &h.files == files
         && h.pdf == pdf
@@ -487,22 +532,21 @@ async fn secondary_plan(
     project: &str,
     base: Option<&String>,
     files: &BTreeMap<String, FileRef>,
-    pdf_nuevo: Option<&PdfRef>,
+    pdf_sel: PdfSel<'_>,
 ) -> Result<Plan> {
     if t.backend.get(&format::deleted_key(project)).await?.is_some() {
         bail!("El proyecto está marcado como borrado en este destino; no se sube");
     }
-    plan_from_base(t, project, base, files, pdf_nuevo).await
+    plan_from_base(t, project, base, files, pdf_sel).await
 }
 
-/// Sin sincronizar (o destino secundario): el padre es la base de ese destino, y el PDF, el
-/// recién compilado o el de esa base.
+/// Sin sincronizar (o destino secundario): el padre es la base de ese destino (PDF: ver `PdfSel`).
 async fn plan_from_base(
     t: &Target,
     project: &str,
     base: Option<&String>,
     files: &BTreeMap<String, FileRef>,
-    pdf_nuevo: Option<&PdfRef>,
+    pdf_sel: PdfSel<'_>,
 ) -> Result<Plan> {
     let anterior = match base {
         None => None,
@@ -518,14 +562,14 @@ async fn plan_from_base(
     };
     Ok(match anterior {
         Some(c) => {
-            let pdf = pdf_nuevo.cloned().or_else(|| c.pdf.clone());
+            let pdf = pdf_sel.con_padre(c.pdf.as_ref());
             if &c.files == files && pdf == c.pdf {
                 Plan::Nothing
             } else {
                 Plan::Upload { parents: vec![c.id], parent_time: c.time, prev: c.files, pdf }
             }
         }
-        None => Plan::Upload { parents: Vec::new(), parent_time: 0, prev: BTreeMap::new(), pdf: pdf_nuevo.cloned() },
+        None => Plan::Upload { parents: Vec::new(), parent_time: 0, prev: BTreeMap::new(), pdf: pdf_sel.sin_padre() },
     })
 }
 
