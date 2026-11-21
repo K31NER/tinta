@@ -155,7 +155,8 @@ export async function importProject(name: string, files: File[]): Promise<Import
   return (await check(await fetch("/api/projects/import", { method: "POST", body: form }))).json();
 }
 
-export interface AppInfo { desktop: boolean; uninstall: "windows" | "macos" | null; root: string }
+/** `mobile`: la app de Android (modo visor: solo se ve lo que hay en la nube). */
+export interface AppInfo { desktop: boolean; uninstall: "windows" | "macos" | null; root: string; mobile: boolean }
 
 export async function appInfo(): Promise<AppInfo> {
   return (await check(await fetch("/api/app"))).json();
@@ -378,13 +379,21 @@ export interface CloudProjectStatus {
   message?: string;
   /** Archivos que no se respaldan por su nombre. */
   skipped?: string[];
+  /** Modo visor: en la nube hay varias versiones (cabezas) del proyecto; se muestra la más reciente. */
+  several_heads?: boolean;
 }
 export interface CloudOverview {
   settings: CloudSettings;
   /** nube.json dañado (o null). */
   error: string | null;
   /** `pending`: proyectos guardados que esperan la pausa del modo «al guardar» para subir. */
-  status: { health: string | null; destinations: CloudDestStatus[]; projects: Record<string, CloudProjectStatus>; pending?: string[] };
+  status: {
+    health: string | null; destinations: CloudDestStatus[]; projects: Record<string, CloudProjectStatus>; pending?: string[];
+    /** App del teléfono: solo baja de la nube. */
+    viewer?: boolean;
+    /** Hay una sincronización en marcha (si el servidor lo dice). */
+    running?: boolean;
+  };
   /** Proyectos de aquí con respaldo, con su id en la nube. */
   backed_up: { name: string; id: string }[];
 }

@@ -233,6 +233,36 @@ export class PdfView {
     this.applyScale();
   }
 
+  /** Pantallas táctiles (teléfono): el pellizco con dos dedos hace zoom en el PDF, no en la página entera. */
+  enableTouchPinch(): void {
+    this.el.style.touchAction = "pan-x pan-y";
+    let d0 = 0;
+    let s0 = 1;
+    let frame = 0;
+    let next: { scale: number; x: number; y: number } | null = null;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    this.el.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 2) { d0 = dist(e.touches); s0 = this.scale; }
+    }, { passive: true });
+    this.el.addEventListener("touchmove", (e) => {
+      if (e.touches.length !== 2 || !d0) return;
+      e.preventDefault();
+      const r = this.el.getBoundingClientRect();
+      next = {
+        scale: s0 * dist(e.touches) / d0,
+        x: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left,
+        y: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top,
+      };
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (next) this.zoomTo(next.scale, { x: next.x, y: next.y });
+      });
+    }, { passive: false });
+    const end = (e: TouchEvent) => { if (e.touches.length < 2) d0 = 0; };
+    this.el.addEventListener("touchend", end);
+    this.el.addEventListener("touchcancel", end);
+  }
+
   label(): string {
     return this.fit === "width" ? "Ajustar al ancho" : this.fit === "page" ? "Página completa" : `${Math.round(this.scale * 100)} %`;
   }
