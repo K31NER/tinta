@@ -179,7 +179,7 @@ pub struct FreeModel {
 static MODELS_CACHE: Mutex<Option<(Instant, Vec<FreeModel>)>> = Mutex::new(None);
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::http::builder()
         .connect_timeout(Duration::from_secs(15))
         .user_agent("Tinta (editor LaTeX)")
         .build()

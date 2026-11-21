@@ -270,7 +270,7 @@ pub fn trash_entry(project: &Path, rel: &str) -> Result<String> {
     if entry.symlink_metadata().is_err() {
         return Err(paths::PathError::NotFound.into());
     }
-    trash::delete(&entry).map_err(|e| {
+    to_recycle_bin(&entry).map_err(|e| {
         anyhow::anyhow!("no se pudo mover a la papelera ({e}). ¿Está abierto en otro programa?")
     })?;
     Ok(rel.to_string())
@@ -279,9 +279,21 @@ pub fn trash_entry(project: &Path, rel: &str) -> Result<String> {
 /// Mueve un proyecto a la papelera del sistema (se puede recuperar desde ahí).
 pub fn trash(root: &Path, name: &str) -> Result<()> {
     let dir = paths::project_dir(root, name)?;
-    trash::delete(&dir).map_err(|e| {
+    to_recycle_bin(&dir).map_err(|e| {
         anyhow::anyhow!("no se pudo mover a la papelera ({e}). ¿Hay algún archivo del proyecto abierto en otro programa?")
     })?;
     let _ = std::fs::remove_dir_all(crate::compile::sandbox::sandbox_dir(&dir));
     Ok(())
+}
+
+/// Papelera del sistema. En Android no hay: allí los proyectos son una copia de la nube
+/// (solo lectura), así que se borran sin más.
+#[cfg(not(target_os = "android"))]
+fn to_recycle_bin(p: &Path) -> std::result::Result<(), trash::Error> {
+    trash::delete(p)
+}
+
+#[cfg(target_os = "android")]
+fn to_recycle_bin(p: &Path) -> std::io::Result<()> {
+    if p.symlink_metadata()?.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }
 }

@@ -271,7 +271,7 @@ impl Translator {
     async fn download_files(&self, total: u64) -> Result<()> {
         use tokio::io::AsyncWriteExt;
         std::fs::create_dir_all(&self.dir).with_context(|| format!("no pude crear {}", self.dir.display()))?;
-        let client = reqwest::Client::new();
+        let client = crate::http::client();
         let mut done = 0u64;
         for f in &self.files {
             let path = self.dir.join(f.name);

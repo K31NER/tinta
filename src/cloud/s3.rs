@@ -126,7 +126,7 @@ impl S3Backend {
         cfg.endpoint = cfg.endpoint.trim_end_matches('/').to_string();
         anyhow::ensure!(!cfg.bucket.trim().is_empty(), "Falta el nombre del bucket");
         anyhow::ensure!(!cfg.region.trim().is_empty(), "Falta la región");
-        let http = reqwest::Client::builder()
+        let http = crate::http::builder()
             .timeout(Duration::from_secs(300))
             .connect_timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
