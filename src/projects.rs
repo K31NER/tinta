@@ -111,10 +111,14 @@ pub fn create_with(root: &Path, name: &str, template: &str) -> Result<PathBuf> {
     let name = name.trim();
     paths::validate_project_name(name)?;
     let dir = root.join(name);
-    if dir.exists() {
-        bail!("ya existe un proyecto llamado «{name}»");
+    std::fs::create_dir_all(root).with_context(|| format!("no se pudo crear {}", root.display()))?;
+    // `create_dir` (no comprobar y luego crear): la descarga automática de la nube también crea
+    // carpetas, y ninguna de las dos debe adueñarse de la de la otra.
+    match std::fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!("ya existe un proyecto llamado «{name}»"),
+        Err(e) => return Err(e).with_context(|| format!("no se pudo crear {}", dir.display())),
     }
-    std::fs::create_dir_all(&dir).with_context(|| format!("no se pudo crear {}", dir.display()))?;
     std::fs::write(dir.join("main.tex"), template)?;
     Ok(dir)
 }

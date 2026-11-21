@@ -78,5 +78,9 @@ export const icons = {
   footnote: () => svg(`<path d="M4 18h9M4 13h12M4 8h7"/><path d="M17 3v6M15 5l2-2" stroke-width="1.5"/>`),
   format: () => svg(`<path d="M5 20 10 5h1l5 15M7 15h7"/><path d="M18 8h3M19.5 6.5v3"/>`),
   quote: () => svg(`<path d="M7 7c-2 1-3 3-3 5v5h5v-5H6c0-2 1-3 2-4M17 7c-2 1-3 3-3 5v5h5v-5h-3c0-2 1-3 2-4"/>`),
+  // Nube (respaldo)
+  cloud: () => svg(`<path d="M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.4 9.1 4.5 4.5 0 0 0 7 18z"/>`),
+  server: () => svg(`<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>`),
+  globe: () => svg(`<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/>`),
   code: () => svg(`<path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>`),
 };

@@ -3,11 +3,12 @@ import {
   appInfo, createProject, deleteProject, exportUrl, getOrganize, importProject, joinInvite, listProjects, renameProject, saveOrganize,
   type Organize,
 } from "./api";
-import { askConfirm, askJoin, askText, contextMenu, type MenuItem } from "./ui";
+import { askConfirm, askConfirmCheck, askJoin, askText, contextMenu, type MenuItem } from "./ui";
 import { openSettings } from "./settings";
 import { h } from "./dom";
 import { icons } from "./icons";
 import { libraryPane } from "./library/home";
+import { cloudPane } from "./cloud/home";
 
 type Proj = { name: string; modified: number };
 type View = "grid" | "list";
@@ -169,9 +170,11 @@ export async function renderHome(root: HTMLElement): Promise<void> {
   // ── Estado ──
   let all: Proj[] = [];
   let org: Organize = { favorites: [], groups: [] };
-  let filter = recall("tinta.homeFilter") ?? "all"; // "all", "fav", "lib" (biblioteca) o "g:<grupo>"
+  let filter = recall("tinta.homeFilter") ?? "all"; // "all", "fav", "lib" (biblioteca), "cloud" (nube) o "g:<grupo>"
   if (new URLSearchParams(location.search).has("biblioteca") || location.pathname.startsWith("/biblioteca")) filter = "lib";
+  if (new URLSearchParams(location.search).has("nube") || location.pathname.startsWith("/nube")) filter = "cloud";
   const library = libraryPane(() => draw());
+  const cloud = cloudPane({ projects: () => all.map((p) => p.name), onChange: () => draw() });
   let view: View = recall("tinta.homeView") === "list" ? "list" : "grid";
   let sort: Sort = recall("tinta.homeSort") === "name" ? "name" : "modified";
   const isFav = (n: string) => org.favorites.includes(n);
@@ -276,12 +279,21 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     try { await renameProject(name, n); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
   };
   const remove = async (name: string) => {
-    const ok = await askConfirm(`¿Eliminar «${name}»?`,
-      "La carpeta del proyecto se moverá a la Papelera de tu sistema; podrás recuperarla desde ahí. Las invitaciones a este proyecto dejarán de funcionar.",
-      "Mover a la papelera", true);
-    if (!ok) return;
+    const title = `¿Eliminar «${name}»?`;
+    const text = "La carpeta del proyecto se moverá a la Papelera de tu sistema; podrás recuperarla desde ahí. Las invitaciones a este proyecto dejarán de funcionar.";
+    // Con respaldo en la nube (y algún destino), se pregunta también por la copia de la nube.
+    await cloud.reload().catch(() => {});
+    let nube = false;
+    if (cloud.offersCloudDelete(name)) {
+      const r = await askConfirmCheck(title, `${text} Sin la casilla, la copia de la nube se queda y este equipo no la vuelve a bajar solo.`,
+        "Borrarlo también de la nube (los demás equipos lo moverán a su papelera)", "Mover a la papelera", true);
+      if (!r) return;
+      nube = r.checked;
+    } else if (!await askConfirm(title, text, "Mover a la papelera", true)) {
+      return;
+    }
     err.textContent = "";
-    try { await deleteProject(name); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
+    try { await deleteProject(name, nube); await reload(); } catch (ex) { err.textContent = (ex as Error).message; }
   };
   const download = (name: string) => {
     const a = h("a", { href: exportUrl(name), download: `${name}.zip` });
@@ -353,6 +365,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
       navItem("all", "Todos los proyectos", all.length, icons.layers()),
       navItem("fav", "Favoritos", nFav, icons.star(true)),
       navItem("lib", "Biblioteca", library.count(), icons.book()),
+      navItem("cloud", "Nube", cloud.count(), icons.cloud()),
     );
     groupsNav.replaceChildren(...org.groups.map((g) => {
       const menu = (x: number, y: number) => contextMenu(x, y, [
@@ -371,12 +384,20 @@ export async function renderHome(root: HTMLElement): Promise<void> {
 
   // ── Contenido ──
   const draw = () => {
-    if (filter !== "all" && filter !== "fav" && filter !== "lib" && !(filter.startsWith("g:") && group(filter.slice(2)))) filter = "all";
+    if (filter !== "all" && filter !== "fav" && filter !== "lib" && filter !== "cloud" && !(filter.startsWith("g:") && group(filter.slice(2)))) filter = "all";
     drawSide();
     const inLib = filter === "lib";
-    for (const el of [viewSeg, joinBtnWrap, importBtn, newBtn, dropHint]) el.hidden = inLib;
+    const inCloud = filter === "cloud";
+    for (const el of [viewSeg, joinBtnWrap, importBtn, newBtn, dropHint]) el.hidden = inLib || inCloud;
     library.addButton.hidden = !inLib;
+    searchBox.hidden = inCloud;
     search.setAttribute("aria-label", inLib ? "Buscar papers por título" : "Buscar proyectos");
+    if (inCloud) {
+      title.textContent = "Nube";
+      cloud.draw(content);
+      return;
+    }
+    cloud.stop();
     if (inLib) {
       title.textContent = "Biblioteca";
       library.draw(content, search.value);
@@ -418,7 +439,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
   };
 
   const reload = async () => {
-    const [p, o] = await Promise.all([listProjects(), getOrganize().catch(() => org), library.reload().catch(() => {})]);
+    const [p, o] = await Promise.all([listProjects(), getOrganize().catch(() => org), library.reload().catch(() => {}), cloud.reload().catch(() => {})]);
     org = o;
     all = [...p.projects];
     where.textContent = p.root.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
@@ -438,6 +459,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
       h("button", { class: "hs-item", title: "Tu nombre, el asistente de IA y la aplicación", onclick: () => void openSettings() }, icons.gear(), h("span", { class: "hs-item-label" }, "Configuración")),
     ),
   );
+  const searchBox = h("label", { class: "hs-search" }, icons.search(), search);
   const importBtn = h("button", { class: "btn", title: "Importar un .tex (con sus imágenes) o un .zip de Overleaf", onclick: () => fileInput.click() }, icons.upload(), "Importar");
   const newBtn = h("button", { class: "btn primary", onclick: () => void newProject() }, icons.plus(), "Nuevo");
   const dropHint = h("p", { class: "drop-hint" }, "Arrastra aquí un .zip de Overleaf o un .tex para importarlo.");
@@ -447,7 +469,7 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     h("header", { class: "hs-head" },
       title,
       h("span", { class: "spacer" }),
-      h("label", { class: "hs-search" }, icons.search(), search),
+      searchBox,
       viewSeg,
       joinBtnWrap,
       importBtn,
@@ -459,9 +481,9 @@ export async function renderHome(root: HTMLElement): Promise<void> {
     dropHint,
   );
   // Arrastrar un .zip o .tex a la portada también importa.
-  main.addEventListener("dragover", (e) => { if (filter !== "lib" && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
+  main.addEventListener("dragover", (e) => { if (filter !== "lib" && filter !== "cloud" && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
   main.addEventListener("dragleave", (e) => { if (!main.contains(e.relatedTarget as Node)) main.classList.remove("drop"); });
-  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); if (filter !== "lib") void doImport([...(e.dataTransfer?.files ?? [])]); });
+  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); if (filter !== "lib" && filter !== "cloud") void doImport([...(e.dataTransfer?.files ?? [])]); });
   // «/» o Ctrl+K: buscar.
   document.addEventListener("keydown", (e) => {
     if ((e.key === "/" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) || (e.key === "k" && (e.ctrlKey || e.metaKey))) {

@@ -140,7 +140,7 @@ impl Store {
 }
 
 /// Escribe de forma atómica (archivo temporal + renombrar).
-fn save_private(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn save_private(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

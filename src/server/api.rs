@@ -805,19 +805,46 @@ async fn rename_project(
 ) -> ApiResult<Json<serde_json::Value>> {
     paths::validate_project_name(body.name.trim())?;
     release(&st, &name)?;
+    // Con el cerrojo del proyecto: una sincronización a medias no vuelve a crear la carpeta
+    // vieja (ni sube desde ella) tras el renombrado.
+    let _cerrojo = st.cloud.lock_project(&name).await;
     let to = projects::rename(&st.root, &name, &body.name)?;
     let new = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    st.cloud.renamed(&name, &new);
     crate::organize::project_changed(&st.root, &name, Some(&new));
     Ok(Json(json!({ "name": new })))
 }
 
-async fn delete_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+#[derive(Deserialize)]
+struct DeleteQuery {
+    /// `nube=1`: también se marca como borrado en la nube (los otros equipos lo verán).
+    #[serde(default)]
+    nube: Option<String>,
+}
+
+async fn delete_project(
+    State(st): State<Shared>,
+    Path(name): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<DeleteQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let dir = paths::project_dir(&st.root, &name)?;
     release(&st, &name)?;
+    // Con el cerrojo del proyecto: ninguna sincronización corre mientras se marca y se borra.
+    let _cerrojo = st.cloud.lock_project(&name).await;
+    let nube = q.nube.as_deref() == Some("1");
+    if nube {
+        super::cloud_api::mark_deleted(&st, &dir).await?;
+    }
+    let cloud_id = super::cloud_api::cloud_id(&dir);
     let root = st.root.clone();
     let n = name.clone();
     tokio::task::spawn_blocking(move || projects::trash(&root, &n))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    if !nube {
+        // Sin avisar a la nube: que este equipo no lo vuelva a bajar solo.
+        super::cloud_api::ignore_deleted(&st, cloud_id);
+    }
     crate::organize::project_changed(&st.root, &name, None);
     Ok(Json(json!({ "ok": true })))
 }

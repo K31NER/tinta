@@ -9,7 +9,7 @@ import { lintGutter, setDiagnostics, type Diagnostic as LintDiagnostic } from "@
 import * as Y from "yjs";
 import { yCollab } from "y-codemirror.next";
 import {
-  appInfo, compile, createFolder, deleteEntry, exportUrl, moveEntry, saveToDownloads, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView, trustFile,
+  appInfo, compile, createFolder, getCloud, deleteEntry, exportUrl, moveEntry, saveToDownloads, fetchPdf, setMyName, fileUrl, listFiles, me as whoAmI, putFile, synctexEdit, synctexView, trustFile,
   type CompileResult, type FileEntry, type Heading,
 } from "./api";
 import { hasSavedName, localUser, openDoc, projectEvents, saveUserName, type DocSession } from "./collab";
@@ -29,6 +29,7 @@ import { micButton, unloadVoice } from "./voice";
 import { findNotes, noteLine, notesExtension } from "./notes";
 import { openPalette, type PaletteMode } from "./palette";
 import { openHistory } from "./history";
+import { indicatorFor, type Indicator } from "./cloud/indicator";
 import { isDark, onThemeChange } from "./theme";
 import type { Sheet } from "./visual/sheet";
 
@@ -85,6 +86,9 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
 
   // ── Estructura ──
   const statusPill = h("span", { class: "status-pill" });
+  // Estado del respaldo en la nube (solo en el equipo local y si hay algún destino).
+  const cloudInd = h("a", { class: "cloud-ind", href: "/nube", hidden: true });
+  const cloudNotice = h("div", { class: "cloud-notice", role: "status", hidden: true });
   // Visible solo mientras el PDF está en su ventana aparte (y la vista previa oculta aquí).
   const previewBackBtn = h("button", { class: "btn ghost small preview-back", hidden: true, title: "El PDF está abierto en otra ventana; clic para verlo también aquí" });
   const connDot = h("span", { class: "conn", title: "Desconectado" });
@@ -254,7 +258,7 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
             h("span", { class: "guest-badge", title: "Tus permisos en este proyecto" }, `Invitado · ${ACCESS_LABEL[access]}`)),
       modeSeg,
       h("span", { class: "spacer" }),
-      presence, connDot, statusPill, previewBackBtn,
+      presence, connDot, cloudInd, statusPill, previewBackBtn,
       access === "full"
         ? h("a", {
             class: "btn", href: exportUrl(project), download: `${project}.zip`, onclick: (e: Event) => saveHere(e, "zip"),
@@ -383,6 +387,49 @@ export async function renderEditor(root: HTMLElement, project: string): Promise<
     statusPill.className = `status-pill ${kind === "busy" ? "" : kind}`;
     statusPill.replaceChildren(...(kind === "busy" ? [h("span", { class: "spinner" })] : []), h("span", { class: "label" }, text));
   };
+
+  // ── Nube: icono con el estado del respaldo y aviso si hay conflictos. Se consulta cada
+  //    10 s con la pestaña visible; si no hay destinos, se deja de consultar.
+  if (role === "local") {
+    const conflictsUrl = `/nube/conflictos/${encodeURIComponent(project)}`;
+    let shown = "";
+    let dismissed = false;
+    let timer: number | undefined;
+    const paintCloud = (ind: Indicator | null) => {
+      cloudInd.hidden = !ind;
+      if (!ind) { cloudNotice.hidden = true; return; }
+      const key = `${ind.state}|${ind.label}`;
+      if (key !== shown) {
+        shown = key;
+        cloudInd.className = `cloud-ind ${ind.state}`;
+        cloudInd.title = ind.label;
+        cloudInd.setAttribute("aria-label", ind.label);
+        cloudInd.href = ind.state === "conflict" ? conflictsUrl : "/nube";
+        cloudInd.replaceChildren(icons.cloud(), h("span", { class: "cloud-ind-dot", "aria-hidden": "true" }));
+      }
+      if (ind.state !== "conflict") dismissed = false;
+      cloudNotice.hidden = ind.state !== "conflict" || dismissed;
+    };
+    cloudNotice.append(
+      h("span", {}, "Este proyecto tiene conflictos con la nube: hay cambios de otro equipo en las mismas líneas."),
+      h("a", { class: "btn small primary", href: conflictsUrl }, "Ver conflictos"),
+      h("button", { class: "btn ghost small", "aria-label": "Cerrar aviso", onclick: () => { dismissed = true; cloudNotice.hidden = true; } }, icons.x()));
+    document.body.append(cloudNotice);
+    const pollCloud = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const o = await getCloud();
+        if (o.settings.destinations.length === 0) { window.clearInterval(timer); timer = undefined; }
+        paintCloud(indicatorFor(o, project));
+      } catch { /* sin servidor un momento: se reintenta en la próxima vuelta */ }
+    };
+    const startCloud = () => { timer = window.setInterval(() => void pollCloud(), 10000); void pollCloud(); };
+    document.addEventListener("visibilitychange", () => { if (timer !== undefined && document.visibilityState === "visible") void pollCloud(); });
+    // Al salir del editor se deja de consultar (y se retoma si el navegador lo devuelve de su caché).
+    window.addEventListener("pagehide", () => { window.clearInterval(timer); timer = undefined; });
+    window.addEventListener("pageshow", (e) => { if (e.persisted && timer === undefined) startCloud(); });
+    startCloud();
+  }
 
   // ── Editor colaborativo ──
   let session: DocSession | null = null;

@@ -58,6 +58,22 @@ export async function askConfirm(title: string, message: string, ok = "Aceptar",
   return v === true;
 }
 
+/** Pide confirmación con una casilla (sin marcar). Devuelve null si se cancela. */
+export async function askConfirmCheck(title: string, message: string, check: string, ok = "Aceptar", danger = false): Promise<{ checked: boolean } | null> {
+  const box = h("input", { type: "checkbox" }) as HTMLInputElement;
+  const v = await modal((close) => {
+    const okBtn = h("button", { class: `btn ${danger ? "danger" : "primary"}`, onclick: () => close({ checked: box.checked }) }, ok);
+    queueMicrotask(() => okBtn.focus());
+    return [
+      h("h2", {}, title),
+      h("p", { class: "muted" }, message),
+      h("label", { class: "modal-check" }, box, h("span", {}, check)),
+      h("div", { class: "modal-actions" }, h("button", { class: "btn", onclick: () => close(null) }, "Cancelar"), okBtn),
+    ];
+  });
+  return v && typeof v === "object" ? v as { checked: boolean } : null;
+}
+
 export interface MenuItem { label: string; icon?: Element; danger?: boolean; run: () => void }
 
 /** Menú contextual propio (sustituye al del navegador) en la posición del ratón. */

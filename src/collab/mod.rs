@@ -7,7 +7,7 @@ pub mod ws;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use serde_json::json;
@@ -49,11 +49,19 @@ pub struct Collab {
     rooms: Mutex<HashMap<(PathBuf, String), Arc<Room>>>,
     hubs: Mutex<HashMap<PathBuf, Arc<ProjectHub>>>,
     compiler: Arc<Compiler>,
+    /// Aviso de «proyecto guardado o cambiado en disco» (respaldo en la nube). Lo rellena
+    /// `AppState` al arrancar; debe ser barato y no bloquear.
+    pub on_saved: OnceLock<OnSaved>,
+    /// Aviso de «proyecto abierto» (se crea su hub): con sincronizar activo, se sincroniza.
+    pub on_opened: OnceLock<OnSaved>,
 }
+
+/// Aviso de proyecto guardado: recibe la carpeta del proyecto.
+pub type OnSaved = Arc<dyn Fn(&Path) + Send + Sync>;
 
 impl Collab {
     pub fn new(compiler: Arc<Compiler>) -> Arc<Self> {
-        Arc::new(Self { rooms: Mutex::default(), hubs: Mutex::default(), compiler })
+        Arc::new(Self { rooms: Mutex::default(), hubs: Mutex::default(), compiler, on_saved: OnceLock::new(), on_opened: OnceLock::new() })
     }
 
     pub fn compiler(&self) -> &Arc<Compiler> {
@@ -75,7 +83,11 @@ impl Collab {
             last_result: Mutex::new(None),
         });
         hubs.insert(dir.to_path_buf(), hub.clone());
+        drop(hubs);
         tokio::spawn(compile_loop(Arc::downgrade(&hub), self.compiler.clone()));
+        if let Some(f) = self.on_opened.get() {
+            f(dir);
+        }
         hub
     }
 
@@ -104,6 +116,28 @@ impl Collab {
         self.rooms.lock().unwrap().keys().any(|(d, r)| d == dir && (r == rel || r.starts_with(&prefix)))
     }
 
+    /// Guarda ya en disco lo que los editores abiertos de un proyecto aún no han guardado
+    /// (sin esperar al debounce). Lo usa la nube antes de mirar o resolver conflictos, para
+    /// que lo escrito en el editor cuente y no se resuelva sobre una versión vieja.
+    pub fn save_project(&self, dir: &Path) -> std::io::Result<()> {
+        let abiertas: Vec<Arc<Room>> = self.rooms.lock().unwrap().iter().filter(|((d, _), _)| d == dir).map(|(_, r)| r.clone()).collect();
+        for r in abiertas {
+            r.save()?;
+        }
+        Ok(())
+    }
+
+    /// Para la nube, antes de sincronizar: guarda lo que el editor aún no ha guardado y dice
+    /// si el proyecto tiene archivos abiertos (entonces no se tira aunque lo borren en otro
+    /// equipo). Si no se puede guardar, lo registra y lo da igualmente por abierto.
+    pub fn flush_for_cloud(&self, dir: &Path) -> bool {
+        let abierto = self.rooms.lock().unwrap().keys().any(|(d, _)| d == dir);
+        if abierto && let Err(e) = self.save_project(dir) {
+            tracing::error!("no se pudo guardar {} antes de respaldar: {e}", dir.display());
+        }
+        abierto
+    }
+
     /// Salas abiertas (para el vigilante de disco).
     pub fn rooms(&self) -> Vec<Arc<Room>> {
         self.rooms.lock().unwrap().values().cloned().collect()
@@ -125,7 +159,7 @@ impl Collab {
         room.add_conn();
         rooms.insert(key, room.clone());
         drop(rooms);
-        tokio::spawn(save_loop(Arc::downgrade(&room), self.hub(dir)));
+        tokio::spawn(save_loop(Arc::downgrade(&room), self.hub(dir), self.on_saved.get().cloned()));
         Ok(room)
     }
 
@@ -147,7 +181,7 @@ impl Collab {
 }
 
 /// Guarda la sala en disco con debounce y pide compilar el proyecto.
-async fn save_loop(room: Weak<Room>, hub: Arc<ProjectHub>) {
+async fn save_loop(room: Weak<Room>, hub: Arc<ProjectHub>, on_saved: Option<OnSaved>) {
     loop {
         let Some(changed) = room.upgrade().map(|r| r.changed.clone()) else { return };
         changed.notified().await;
@@ -165,6 +199,9 @@ async fn save_loop(room: Weak<Room>, hub: Arc<ProjectHub>) {
             Ok(Ok(true)) => {
                 hub.send(json!({ "type": "saved", "path": r.rel }));
                 hub.compile_requested.notify_one();
+                if let Some(f) = &on_saved {
+                    f(&hub.dir);
+                }
             }
             Ok(Ok(false)) => {}
             Ok(Err(e)) => {

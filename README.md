@@ -239,6 +239,114 @@ En la portada, **Biblioteca** guarda los papers que te interesan, separados de t
 
 Los papers se guardan en la carpeta oculta `.biblioteca` dentro de tu carpeta de proyectos. Nada de la biblioteca se ve desde los enlaces de invitación.
 
+### Respaldo en la nube
+
+En la portada, **Nube** copia tus proyectos a un almacenamiento tuyo (un bucket o una carpeta WebDAV) para tener una copia fuera del equipo y, si quieres, traer los cambios hechos desde otro ordenador. Tinta no ofrece almacenamiento propio: el servicio y la cuenta son tuyos.
+
+**Proveedores.** Eliges uno, rellenas el formulario y pulsas *Probar*. Cada uno enlaza su guía de «¿Dónde consigo las claves?»:
+
+| Proveedor | Tipo | Dónde se consiguen las claves |
+|---|---|---|
+| Backblaze B2 | S3 | <https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys> |
+| Cloudflare R2 | S3 | <https://developers.cloudflare.com/r2/api/tokens/> |
+| Amazon S3 | S3 | <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html> |
+| Wasabi | S3 | <https://docs.wasabi.com/docs/creating-a-new-access-key> |
+| Otro S3 (MinIO…) | S3 | endpoint, región (opcional), bucket y claves de tu servidor |
+| Koofr | WebDAV | <https://koofr.eu/help/koofr_with_webdav/> |
+| Nextcloud | WebDAV | <https://docs.nextcloud.com/server/latest/user_manual/en/files/access_webdav.html> |
+| Otro WebDAV | WebDAV | URL de la carpeta, usuario y contraseña de tu servidor |
+
+Solo se admite HTTPS (y `http://localhost` o `http://127.0.0.1` para pruebas). En WebDAV usa una **contraseña de aplicación**, no la de tu cuenta.
+
+> **Backblaze B2:** crea una *application key* limitada a **un solo bucket** y úsala en Tinta. No uses la *master application key*: si se filtrara, daría acceso a toda tu cuenta, mientras que la clave de un bucket solo da acceso a ese.
+
+**Varios destinos y el principal.** Puedes configurar más de un destino; Tinta sube a todos. Uno es el **principal**: es el que se lee para traer cambios, detectar borrados y unir versiones. Los demás reciben lo mismo como copia adicional, y uno que estuvo caído se pone al día en el siguiente respaldo. Puedes cambiar de principal cuando quieras.
+
+**Cuándo se respalda.**
+
+- **Al guardar:** sube tras 60 s sin guardados, como máximo una vez por minuto.
+- **Cada N minutos:** 5, 15, 30 o 60.
+- **Solo manual:** únicamente con **Respaldar ahora**.
+- Además, al arrancar Tinta y, con *Sincronizar* activo, al abrir un proyecto. Sin red se reintenta con espera creciente y el destino queda como «pendiente».
+- Cada proyecto tiene la casilla *No respaldar este proyecto* (solo afecta a este equipo).
+
+**Sincronizar.** Si lo activas, antes de subir Tinta trae los cambios que otro equipo subió al destino principal y los une con los tuyos (a tres bandas, por líneas). Los proyectos que existen en la nube y no en este equipo se descargan solos. Con *Sincronizar* desactivado, Tinta solo sube.
+
+**Conflictos.** Si tú y otro equipo cambiasteis las mismas líneas de un archivo (o un archivo binario distinto, o uno borrado en un lado y cambiado en el otro), Tinta **no sobrescribe nada**: el proyecto queda marcado con un aviso (también en el editor) y deja de subir hasta que lo resuelvas. La vista de conflictos muestra cada trozo en disputa con tu versión y la de la nube, y por cada uno eliges **Usar la mía**, **Usar la de la nube** o **Las dos**. En un archivo binario, *Las dos* guarda la de la nube como una copia con otro nombre. Si algo cambió mientras decidías, Tinta te pide revisar de nuevo antes de aplicar.
+
+**Borrar un proyecto.** Al eliminarlo desde la portada, si está respaldado aparece la casilla **Borrarlo también de la nube**. Si la marcas, el proyecto se marca como borrado en los destinos y los demás equipos, en su siguiente sincronización, lo mueven a su Papelera si no tenían cambios sin subir; si los tenían, **no lo tocan**, dejan de sincronizarlo y muestran un aviso. Si no la marcas, la copia en la nube se queda. En los dos casos, los commits y archivos del proyecto **siguen en la nube** hasta que los borres a mano desde tu proveedor (la carpeta `tinta/proyectos/<proyecto>/`; los objetos de `tinta/objetos/` pueden compartirse con otros proyectos): la limpieza automática solo actúa sobre los proyectos que siguen subiendo. Si un proyecto está abierto en el editor cuando llega la marca de borrado, no se mueve a la Papelera: se conserva con el aviso, como si tuviera cambios sin subir.
+
+**Renombrar un proyecto.** El nombre nuevo viaja con los commits siguientes (lo verás en la lista de proyectos de la nube), pero los demás equipos **conservan su nombre de carpeta**: el proyecto se reconoce por su id, no por el nombre. La casilla *No respaldar* sigue al proyecto renombrado.
+
+**Qué se sube y qué no.**
+
+- Se sube todo el contenido del proyecto (fuentes, imágenes, bibliografía…), archivo por archivo; un archivo idéntico se sube una sola vez.
+- No se sube nada oculto (lo que empieza por `.`): ni `.tinta/` (historial, estado local y salida de compilación) ni `.biblioteca/`. **La excepción** es el último PDF compilado, que viaja con el respaldo (hasta 100 MB) para poder verlo sin compilar, por ejemplo desde el móvil. Al traer cambios, Tinta **no** escribe ese PDF en tu disco: compilas el tuyo.
+- Los archivos o carpetas cuyo nombre no es admitido no se respaldan; Tinta los lista en la tarjeta del proyecto para que los renombres.
+
+**Seguridad de lo subido.** Las credenciales se guardan en tu equipo, en el archivo `nube.json` junto a los demás ajustes de Tinta (con permisos privados), y nunca se muestran enteras: la interfaz solo enseña los últimos 4 caracteres. **Tinta no cifra lo que sube**: los archivos y el PDF quedan en el almacenamiento tal cual, y su protección depende de tu proveedor y de tus claves (cifrado en reposo del servicio, acceso restringido al bucket). No los subas a un destino en el que no confíes.
+
+#### Formato en la nube
+
+Este apartado describe lo que Tinta escribe en el destino, para que otro cliente (por ejemplo, una app móvil) pueda leerlo. Todo vive bajo el prefijo `tinta/`, tanto en un bucket S3 como en una carpeta WebDAV:
+
+```
+tinta/formato.json                          {"version":1}
+tinta/objetos/<sha256>                      contenido de un archivo (o del PDF), tal cual
+tinta/proyectos/<proyecto>/<commit>.json    un commit: el estado completo del proyecto
+tinta/proyectos/<proyecto>/borrado.json     marca de proyecto borrado a propósito
+```
+
+- `<sha256>` es el SHA-256 del contenido en hexadecimal minúscula (64 caracteres). Un objeto es inmutable: **comprueba siempre la huella de lo que descargas**.
+- `<proyecto>` es un id estable de 16 caracteres hexadecimales (no el nombre de la carpeta, que puede cambiar).
+- `formato.json` indica la versión del formato (hoy `1`). Tinta lo lee en cada sincronización y limpieza: si no existe, lo escribe (`{"version":1}`) antes de su primera escritura en ese destino; si su `version` es mayor que la que entiende, o el archivo está dañado, **no escribe ni borra nada** en ese destino y avisa (*Este destino usa un formato más nuevo de Tinta; actualiza la aplicación*); nunca lo sobrescribe. Otro cliente debe hacer lo mismo: si no existe, supón la versión 1; si es mayor que la que entiendes, no escribas.
+- Los ids de commit, de proyecto y de dispositivo solo usan `0-9`, `a-z` y `-`.
+
+**Commit** (`<commit>.json`, nunca se sobrescribe). El id es `<time en 10 dígitos>-<dispositivo>-<8 hex>`:
+
+```json
+{
+  "id": "1763640000-pc-ana-3fa9c21b",
+  "parents": ["1763639000-pc-ana-0b1c2d3e"],
+  "name": "tesis",
+  "device": "pc-ana",
+  "device_name": "PC de Ana",
+  "time": 1763640000,
+  "files": {
+    "main.tex": { "sha256": "<64 hex>", "size": 1234 },
+    "img/fig1.png": { "sha256": "<64 hex>", "size": 20480 }
+  },
+  "pdf": { "path": "main.pdf", "sha256": "<64 hex>", "size": 98765 }
+}
+```
+
+- `parents`: ids de los commits de los que parte (vacío en el primero; dos en una unión).
+- `time`: segundos UNIX. `name`: nombre del proyecto al subir. `device` / `device_name`: id y nombre legible del equipo.
+- `files`: **todos** los archivos del proyecto, por ruta relativa con `/` (sin `..`, sin partes ocultas). Cada valor es un **FileRef**, `{ "sha256", "size" }`, y su contenido es `tinta/objetos/<sha256>`.
+- `pdf` es opcional (los commits antiguos no lo llevan): `path` es solo el nombre (`<principal>.pdf`, sin carpetas) y el contenido es el objeto `tinta/objetos/<sha256>`. No es un archivo del proyecto: no aparece en `files`.
+
+**Deleted** (`borrado.json`):
+
+```json
+{ "time": 1763650000, "device": "pc-ana", "device_name": "PC de Ana", "last_commit": "1763640000-pc-ana-3fa9c21b" }
+```
+
+`last_commit` (puede ser `null`) es la última versión que ese equipo tenía respaldada. Si existe `borrado.json`, el proyecto está borrado: un cliente de lectura no debería listarlo.
+
+**Cabezas y unión.** Para saber cuál es la versión actual de un proyecto, lista `tinta/proyectos/<proyecto>/`, lee los `*.json` que no sean `borrado.json` y quédate con las **cabezas**: los commits que no figuran en `parents` de ningún otro. Normalmente hay una; si dos equipos subieron a la vez hay varias, y la más reciente (por `time`, y por `id` si empatan) es la que se muestra. Quien escribe y encuentra varias cabezas las une con un commit de dos padres: por cada ruta toma el **ancestro común** más reciente como base B, la versión propia L y la de la nube R; si L = R no hace nada, si L = B toma R, si R = B conserva L, y si cambiaron las dos, une **por líneas a tres bandas** (lo que se pisa es un conflicto que se deja al usuario). Un cliente que solo lee no necesita unir. No hay bloqueos ni escrituras condicionales: los commits y objetos solo se añaden (y los borra la limpieza).
+
+**Retención.** Una limpieza ocasional borra commits y objetos, así que un cliente no debe suponer que una versión antigua sigue ahí. Por proyecto se conservan: los 20 commits más recientes, todas las cabezas, los ancestros comunes de las cabezas (con la cadena que los une) y las bases protegidas, que son **solo las del equipo que hace la limpieza** (la base de cada destino registrada en ese equipo; las de otros equipos no se conocen). Un objeto de archivo se borra solo cuando ningún commit conservado, de ningún proyecto, lo usa. El **PDF** tiene un tope aparte: solo se guarda el de los 20 commits más recientes, las cabezas y las bases protegidas; en un commit conservado más antiguo (p. ej. en una bifurcación que nunca se unió) el campo `pdf` puede nombrar un objeto que ya no existe, y eso significa «sin PDF». La limpieza no toca los proyectos borrados (con `borrado.json`) ni los que ya no suben. Descarga siempre por la huella del commit que acabas de leer y, si un objeto ya no está, vuelve a listar los commits.
+
+**PDF.** Cada commit nuevo lleva el PDF compilado **desde la última sincronización del equipo que lo escribe**; si no se recompiló desde entonces, lleva el de su padre (en una unión, el de la cabeza más reciente que lo tenga). Un commit sin padre lleva el PDF local, si existe. Un PDF de más de 100 MB no se sube. Consecuencias: el PDF puede ir un poco por detrás de las fuentes; un cliente antiguo que escribe commits sin conocer el campo puede quitarlo hasta que otro cliente más reciente recompile; y si `pdf` falta (o su objeto ya no está, por la retención), no hay vista previa y habría que mostrar las fuentes.
+
+**Receta de lectura (solo lectura).**
+
+1. Lista `tinta/proyectos/` y, por cada `<proyecto>`, comprueba si existe `borrado.json` (si existe, omítelo).
+2. Lee los `<commit>.json` de la carpeta y calcula las cabezas.
+3. Toma la cabeza más reciente; su `name` es el título.
+4. Para abrir un archivo, descarga `tinta/objetos/<sha256>` de `files[ruta]`, comprueba que su SHA-256 y su tamaño coinciden y úsalo. Para ver el PDF, haz lo mismo con `pdf.sha256` (si el objeto no existe, no hay PDF).
+5. Valida las rutas (no deben llevar `..` ni partes ocultas) antes de escribir nada en disco.
+
 ### Apariencia
 
 En la portada, **Configuración → Apariencia**: tema (el del sistema, claro u oscuro), tamaño de la letra del código y *PDF en oscuro* (invierte los colores del PDF en pantalla cuando el tema es oscuro; el archivo no cambia). Se guarda en el navegador y se aplica al momento.
@@ -337,6 +445,7 @@ Lo que se ha hecho:
   - `notify` vigila el disco; los cambios externos se convierten en operaciones del CRDT con `similar`, con una fusión a tres bandas contra el último estado guardado.
   - Tectonic y `cloudflared` se ejecutan como procesos hijos; el dictado (Whistle) y el traductor de la biblioteca (ONNX Runtime con `ort`, cargado dinámicamente) corren en procesos aparte del propio ejecutable que solo viven mientras se usan.
 - **App de escritorio** (`desktop/`): Tauri 2. Arranca el mismo servidor dentro del proceso y lo muestra en una ventana con el WebView del sistema; la ventana solo puede navegar a `127.0.0.1` (los enlaces externos se abren en tu navegador) y no recibe ningún permiso de Tauri.
+- **Respaldo en la nube** (`src/cloud/`): `format.rs` (formato de los datos, instantánea del proyecto y estado local), `engine.rs` (subida, unión y borrados por proyecto), `fold.rs` y `merge.rs` (unión de cabezas y de tres versiones por líneas), `s3.rs` (S3 con firma SigV4 sobre `sha2`, sin SDK), `webdav.rs`, `config.rs` (destinos y horario) y `scheduler.rs` (disparadores y reintentos). La API está en `src/server/cloud_api.rs` (solo en el router local) y la interfaz en `web/src/cloud/`.
 - **Frontend:** TypeScript sin framework (CodeMirror 6, Yjs, `y-codemirror.next`, PDF.js; y, cargadas solo al usarlas, KaTeX, Mermaid, `read-excel-file`, `hyparquet` y `pdf-lib`), empaquetado con esbuild e incrustado en el binario con `rust-embed`.
 - **Pruebas:** `cargo test` cubre las rutas de la API, los tokens y sesiones de invitado, el *path traversal*, el filtro de LaTeX, la sincronización con el disco (escribir mientras el archivo cambia en el disco sin perder texto), la compilación y SyncTeX. Las pruebas que necesitan Tectonic se omiten si no está instalado.
 
@@ -345,3 +454,5 @@ Lo que se ha hecho:
 [MIT](LICENSE)
 
 El traductor de la biblioteca usa el modelo [opus-mt-tc-big-en-es](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-es) de Helsinki-NLP ([CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)), convertido a ONNX int8 con `tools/convert-translator.py`, y [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.23.2 de Microsoft (MIT). Los dos se descargan de [Keiner-dev/tinta-traductor-en-es](https://huggingface.co/Keiner-dev/tinta-traductor-en-es) junto con sus licencias.
+
+Los logos de Backblaze, Cloudflare, Wasabi y Nextcloud de la pantalla de la nube son de [Simple Icons](https://simpleicons.org) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Las marcas pertenecen a sus dueños y se usan solo para identificar los servicios. Amazon S3 y Koofr llevan un icono neutro propio.

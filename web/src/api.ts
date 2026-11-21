@@ -1,4 +1,5 @@
 // Cliente de la API del servidor.
+import type { FileConflict, Resolution } from "./cloud/picks.ts";
 
 export interface ProjectInfo { name: string; modified: number }
 export interface FileEntry { path: string; size: number }
@@ -140,8 +141,9 @@ export async function renameProject(name: string, newName: string): Promise<stri
   return (await res.json()).name;
 }
 
-export async function deleteProject(name: string): Promise<void> {
-  await check(await fetch(p(name), { method: "DELETE" }));
+/** `nube`: también se marca como borrado en la nube (los otros equipos lo verán). */
+export async function deleteProject(name: string, nube = false): Promise<void> {
+  await check(await fetch(`${p(name)}${nube ? "?nube=1" : ""}`, { method: "DELETE" }));
 }
 
 export interface ImportReport { name: string; files: number; skipped: string[]; main: string | null }
@@ -350,4 +352,112 @@ export async function translatorStatus(): Promise<TranslatorStatus> {
 
 export async function downloadTranslator(): Promise<TranslatorStatus> {
   return (await check(await fetch("/api/translator/download", { method: "POST" }))).json();
+}
+
+// ── Nube (respaldo y sincronización; solo en el equipo local) ──
+
+export type CloudMode = "save" | "interval" | "manual";
+export interface CloudDestination { id: string; provider: string; label: string; primary: boolean; kind: "s3" | "webdav"; summary: string; hint: string }
+export interface CloudSettings {
+  destinations: CloudDestination[];
+  mode: CloudMode;
+  interval_min: number;
+  sync: boolean;
+  device_id: string;
+  device_name: string;
+  ignored: string[];
+  excluded: string[];
+}
+export interface CloudDestStatus { id: string; ok: boolean; last_ok: number | null; error: string | null }
+export interface CloudProjectStatus {
+  state: "running" | "up_to_date" | "uploaded" | "pulled" | "conflict" | "deleted_elsewhere" | "error";
+  /** Archivos subidos o bajados (número) o en conflicto (rutas). */
+  files?: number | string[];
+  moved_to_trash?: boolean;
+  by?: string;
+  message?: string;
+  /** Archivos que no se respaldan por su nombre. */
+  skipped?: string[];
+}
+export interface CloudOverview {
+  settings: CloudSettings;
+  /** nube.json dañado (o null). */
+  error: string | null;
+  /** `pending`: proyectos guardados que esperan la pausa del modo «al guardar» para subir. */
+  status: { health: string | null; destinations: CloudDestStatus[]; projects: Record<string, CloudProjectStatus>; pending?: string[] };
+  /** Proyectos de aquí con respaldo, con su id en la nube. */
+  backed_up: { name: string; id: string }[];
+}
+export interface RemoteProject { id: string; name: string; time: number; device_name: string; deleted: boolean }
+export type CloudCreds =
+  | { kind: "s3"; endpoint: string; region: string; bucket: string; access_key: string; secret_key: string }
+  | { kind: "webdav"; url: string; user: string; password: string };
+
+const nube = "/api/nube";
+const json = (method: string, body?: unknown): RequestInit =>
+  body === undefined ? { method } : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+
+export async function getCloud(): Promise<CloudOverview> {
+  return (await check(await fetch(nube))).json();
+}
+
+/** Prueba las credenciales (escribe, lee y borra un objeto) y, si funcionan, guarda el destino. */
+export async function addDestination(provider: string, label: string, creds: CloudCreds): Promise<void> {
+  await check(await fetch(`${nube}/destinos`, json("POST", { provider, label, creds })));
+}
+
+export async function removeDestination(id: string): Promise<void> {
+  await check(await fetch(`${nube}/destinos/${encodeURIComponent(id)}`, json("DELETE")));
+}
+
+export async function setPrimaryDestination(id: string): Promise<void> {
+  await check(await fetch(`${nube}/destinos/${encodeURIComponent(id)}/principal`, json("POST")));
+}
+
+export async function testDestination(id: string): Promise<void> {
+  await check(await fetch(`${nube}/destinos/${encodeURIComponent(id)}/probar`, json("POST")));
+}
+
+export async function setCloudSchedule(mode: CloudMode, interval_min: number, sync: boolean): Promise<void> {
+  await check(await fetch(`${nube}/programa`, json("PATCH", { mode, interval_min, sync })));
+}
+
+/** Respalda ya (en segundo plano): un proyecto o todos. */
+export async function backupNow(project?: string): Promise<void> {
+  await check(await fetch(`${nube}/respaldar`, json("POST", project ? { project } : {})));
+}
+
+export async function setCloudExcluded(name: string, excluded: boolean): Promise<void> {
+  await check(await fetch(`${nube}/proyectos/${encodeURIComponent(name)}`, json("PATCH", { excluded })));
+}
+
+export async function listRemoteProjects(): Promise<RemoteProject[]> {
+  return (await check(await fetch(`${nube}/remotos`))).json();
+}
+
+/** Baja un proyecto de la nube; devuelve el nombre con el que quedó. */
+export async function downloadRemoteProject(id: string): Promise<string> {
+  return (await (await check(await fetch(`${nube}/remotos/${encodeURIComponent(id)}/descargar`, json("POST")))).json()).name;
+}
+
+/** Tras un borrado en otro equipo: vuelve a respaldar el proyecto con un id nuevo. */
+export async function backUpAgain(name: string): Promise<void> {
+  await check(await fetch(`${nube}/proyectos/${encodeURIComponent(name)}/volver-a-respaldar`, json("POST")));
+}
+
+/** Conflictos actuales de un proyecto y cuántos archivos se unen solos. */
+export async function getConflicts(name: string): Promise<{ conflicts: FileConflict[]; merged: number }> {
+  return (await check(await fetch(`${nube}/proyectos/${encodeURIComponent(name)}/conflictos`, { cache: "no-store" }))).json();
+}
+
+/** Aplica las elecciones. `stale`: los conflictos ya no son los que se vieron (409). */
+export async function resolveConflicts(name: string, seen: FileConflict[], resolutions: Resolution[]): Promise<{ stale: true } | { stale: false; outcome: CloudProjectStatus }> {
+  const r = await fetch(`${nube}/proyectos/${encodeURIComponent(name)}/conflictos`, json("POST", { seen, resolutions }));
+  if (r.status === 409) return { stale: true };
+  return { stale: false, outcome: await (await check(r)).json() };
+}
+
+/** Versión de la nube de un binario en conflicto (solo imágenes se sirven en línea). */
+export function conflictObjectUrl(name: string, sha: string): string {
+  return `${nube}/proyectos/${encodeURIComponent(name)}/objeto/${encodeURIComponent(sha)}`;
 }

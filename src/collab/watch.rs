@@ -89,6 +89,9 @@ fn process(root: &Path, collab: &Arc<Collab>, batch: HashSet<PathBuf>) {
         if !external {
             continue; // solo eran nuestras propias escrituras
         }
+        if let Some(f) = collab.on_saved.get() {
+            f(&dir);
+        }
         if let Some(hub) = collab.hub_if_exists(&dir) {
             hub.send(json!({ "type": "files_changed" }));
             hub.compile_requested.notify_one();
