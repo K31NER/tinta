@@ -1013,3 +1013,68 @@ async fn formato_danado_no_se_sobrescribe() {
     assert_eq!(b.keys(), vec![FORMATO.to_string()]);
     assert_eq!(b.get(FORMATO).await.unwrap().unwrap(), b"{roto");
 }
+
+#[tokio::test]
+async fn limpieza_solo_guarda_el_pdf_de_los_commits_recientes() {
+    // Bifurcación permanente: se conservan todos los commits desde el punto de unión, pero el
+    // PDF solo de los 20 más recientes, las cabezas y las bases protegidas.
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pid = "0123456789abcdef";
+    let sha = |s: &str| sha256_hex(s.as_bytes());
+    let subir = |id: &str, padre: Option<&str>, time: u64, archivos: &[(&str, &str)], pdf: &str| {
+        let c = Commit {
+            id: id.into(),
+            parents: padre.into_iter().map(str::to_string).collect(),
+            name: "tesis".into(),
+            device: "pc".into(),
+            device_name: "PC".into(),
+            time,
+            files: archivos.iter().map(|(p, d)| (p.to_string(), FileRef { sha256: sha(d), size: d.len() as u64 })).collect(),
+            pdf: Some(format::PdfRef { path: "main.pdf".into(), sha256: sha(pdf), size: pdf.len() as u64 }),
+        };
+        let mut objetos: Vec<String> = archivos.iter().map(|(_, d)| d.to_string()).collect();
+        objetos.push(pdf.to_string());
+        (format::commit_key(pid, id), serde_json::to_vec(&c).unwrap(), objetos)
+    };
+    let id = |i: u64| format!("{i:010}-pc-0000000{}", i % 10);
+    let mut todo = Vec::new();
+    for i in 1..=25u64 {
+        let padre = (i > 1).then(|| id(i - 1));
+        let main = format!("f{i}");
+        let mut archivos = vec![("main.tex", main.as_str())];
+        // c03 lleva como archivo el mismo contenido que el PDF de c04.
+        if i == 3 {
+            archivos.push(("salida.pdf", "p4"));
+        }
+        todo.push(subir(&id(i), padre.as_deref(), i, &archivos, &format!("p{i}")));
+    }
+    todo.push(subir("0000000003-cel-00000000", Some(&id(2)), 3, &[("main.tex", "frama")], "prama"));
+    for (k, c, objs) in todo {
+        b.put(&k, c).await.unwrap();
+        for o in objs {
+            b.put(&format::object_key(&sha(&o)), o.into_bytes()).await.unwrap();
+        }
+    }
+    tinta::cloud::engine::gc(pid, &t[0], &[id(5)]).await.unwrap();
+    let hay = |s: &str| b.keys().contains(&format::object_key(&sha(s)));
+    let cs = commits(&b, pid).await;
+    assert_eq!(cs.len(), 25, "c02..c25 y la rama");
+    assert!((2..=25).all(|i| hay(&format!("f{i}"))) && hay("frama"), "los archivos de los commits conservados se quedan");
+    assert!((6..=25).all(|i| hay(&format!("p{i}"))), "PDF de los 20 más recientes");
+    assert!(hay("prama"), "PDF de una cabeza");
+    assert!(hay("p5"), "PDF de una base protegida");
+    assert!(hay("p4"), "también es un archivo de un commit conservado");
+    assert!(!hay("p3") && !hay("p2") && !hay("p1"), "el resto de PDF se va");
+    assert!(!hay("f1"));
+
+    // Un equipo cuya base es un commit viejo (sin su PDF) sigue sincronizando: sin PDF.
+    let pc = Equipo::new("pc", "PC");
+    std::fs::create_dir_all(pc.dir().join(".tinta")).unwrap();
+    let mut st = format::LocalState { project_id: pid.into(), ..Default::default() };
+    st.bases.insert("principal".into(), id(3));
+    format::save_state(&pc.dir(), &st).unwrap();
+    pc.escribir("main.tex", "f3");
+    let rep = sync_project(&pc.dir(), "tesis", &pc.sin_sync(&t)).await;
+    assert!(matches!(rep.outcome, Outcome::Uploaded { .. }), "{rep:?}");
+}

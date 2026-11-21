@@ -815,11 +815,25 @@ pub async fn mark_deleted(dir: &Path, ctx: &Ctx<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Commits que se conservan en cada limpieza (más cabezas, ancestros comunes y bases).
+const KEEP: usize = 20;
+
+/// Ids cuyo PDF se conserva: los `KEEP` más recientes, las cabezas y los `protected`.
+fn pdf_keep<'a>(commits: &'a [Commit], protected: &'a [String]) -> HashSet<&'a str> {
+    let mut orden: Vec<&Commit> = commits.iter().collect();
+    orden.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| b.id.cmp(&a.id)));
+    let mut out: HashSet<&str> = orden.iter().take(KEEP).map(|c| c.id.as_str()).collect();
+    out.extend(format::heads(commits).iter().map(|c| c.id.as_str()));
+    out.extend(protected.iter().map(String::as_str));
+    out
+}
+
 /// Limpieza de un proyecto en un destino: borra los commits que no se conservan (ver
 /// `format::to_keep`; `protected` = bases registradas de los destinos) y, de los objetos que
-/// referenciaban (archivos y PDF), los que ya no usa ningún commit conservado ni de otro proyecto. Nunca borra
-/// un objeto que no referenciaba un commit borrado (p. ej. de una subida en curso); los
-/// huérfanos de subidas fallidas se quedan. Si algo no se puede leer, no borra nada.
+/// referenciaban (archivos y PDF), los que ya no usa ningún commit conservado ni de otro proyecto.
+/// De los commits conservados fuera de `pdf_keep`, su PDF también se borra si nadie más lo usa
+/// (ni como archivo). Nunca borra un objeto que no referenciaba un commit (p. ej. de una subida
+/// en curso); los huérfanos de subidas fallidas se quedan. Si algo no se puede leer, no borra nada.
 ///
 /// Quien llama (Task 9) no debe ejecutarla a la vez que una sincronización de ese destino.
 pub async fn gc(project_id: &str, target: &Target, protected: &[String]) -> Result<()> {
@@ -838,13 +852,30 @@ pub async fn gc(project_id: &str, target: &Target, protected: &[String]) -> Resu
         por_proyecto.entry(pid.to_string()).or_default().push(c);
     }
     let mios = por_proyecto.remove(project_id).unwrap_or_default();
-    let keep = format::to_keep(&mios, 20, protected);
+    let keep = format::to_keep(&mios, KEEP, protected);
     let (conservados, borrados): (Vec<&Commit>, Vec<&Commit>) = mios.iter().partition(|c| keep.contains(&c.id));
-    let shas = |cs: &mut dyn Iterator<Item = &Commit>| -> HashSet<String> {
-        cs.flat_map(|c| c.files.values().map(|r| r.sha256.clone()).chain(c.pdf.iter().map(|p| p.sha256.clone()))).collect()
-    };
-    let usados = shas(&mut conservados.iter().copied().chain(por_proyecto.values().flatten()));
-    let candidatos = shas(&mut borrados.iter().copied());
+    // El PDF solo se guarda para los `KEEP` commits más recientes, las cabezas y las bases
+    // protegidas: en una bifurcación permanente se conservan muchos commits y los PDF pesan.
+    // Los demás commits conservados siguen nombrando su PDF; quien lo lea y no esté, «sin PDF».
+    let con_pdf = pdf_keep(&mios, protected);
+    let archivos = |c: &Commit| c.files.values().map(|r| r.sha256.clone()).collect::<Vec<_>>();
+    let pdf = |c: &Commit| c.pdf.iter().map(|p| p.sha256.clone()).collect::<Vec<_>>();
+    let mut usados: HashSet<String> = HashSet::new();
+    for c in por_proyecto.values().flatten() {
+        usados.extend(archivos(c).into_iter().chain(pdf(c)));
+    }
+    let mut candidatos: HashSet<String> = HashSet::new();
+    for c in &conservados {
+        usados.extend(archivos(c));
+        if con_pdf.contains(c.id.as_str()) {
+            usados.extend(pdf(c));
+        } else {
+            candidatos.extend(pdf(c));
+        }
+    }
+    for c in &borrados {
+        candidatos.extend(archivos(c).into_iter().chain(pdf(c)));
+    }
     for c in &borrados {
         b.delete(&format::commit_key(project_id, &c.id)).await?;
     }
