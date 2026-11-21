@@ -50,6 +50,17 @@ fn scrub(msg: String, creds: &Creds) -> String {
     if secret.len() >= 4 { msg.replace(secret.as_str(), "…") } else { msg }
 }
 
+/// Mensaje (409) de lo que escribiría en la nube, en el teléfono (modo visor).
+pub const NOT_ON_PHONE: &str = "No disponible en el teléfono";
+
+/// En el teléfono la nube solo baja: lo que escribiría en ella se rechaza con 409.
+pub(super) fn not_on_phone(st: &Shared) -> ApiResult<()> {
+    if st.cfg.mobile || st.cloud.viewer() {
+        return Err(ApiError(StatusCode::CONFLICT, NOT_ON_PHONE.into()));
+    }
+    Ok(())
+}
+
 fn public(st: &Shared) -> Value {
     st.cloud.store.load().public()
 }
@@ -222,6 +233,7 @@ struct ResolveBody {
 }
 
 async fn resolve(State(st): State<Shared>, Path(name): Path<String>, Json(b): Json<ResolveBody>) -> ApiResult<Json<engine::Outcome>> {
+    not_on_phone(&st)?;
     let dir = paths::project_dir(&st.root, &name)?;
     let _cerrojo = st.cloud.lock_project(&name).await;
     // Lo escrito en el editor y aún no guardado va a disco antes: si toca un bloque en
@@ -321,6 +333,7 @@ pub(super) fn ignore_deleted(st: &Shared, project_id: Option<String>) {
 }
 
 async fn back_up_again(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<Value>> {
+    not_on_phone(&st)?;
     let dir = paths::project_dir(&st.root, &name)?;
     let nuevo = {
         let _cerrojo = st.cloud.lock_project(&name).await;

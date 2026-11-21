@@ -172,21 +172,22 @@ pub async fn view_download(root: &Path, project_id: &str, ctx: &Ctx<'_>) -> Resu
         bail!("Ese proyecto se borró de la nube");
     }
     for nombre in download_names(&p.name) {
-        if view_download_as(root, project_id, &nombre, ctx).await? {
+        if view_download_as(root, project_id, &nombre, ctx).await?.is_some() {
             return Ok(nombre);
         }
     }
     bail!("No hay ningún nombre libre para el proyecto")
 }
 
-/// Baja en modo visor en la carpeta `root/nombre`, que se crea aquí. `Ok(false)` si ya existe
-/// (no se toca). Si falla, la carpeta se quita. Quien llama tiene el cerrojo de ese nombre.
-pub async fn view_download_as(root: &Path, project_id: &str, nombre: &str, ctx: &Ctx<'_>) -> Result<bool> {
+/// Baja en modo visor en la carpeta `root/nombre`, que se crea aquí, y devuelve el informe de
+/// la sincronización. `Ok(None)` si ya existe (no se toca). Si falla, la carpeta se quita.
+/// Quien llama tiene el cerrojo de ese nombre.
+pub async fn view_download_as(root: &Path, project_id: &str, nombre: &str, ctx: &Ctx<'_>) -> Result<Option<SyncReport>> {
     paths::validate_project_name(nombre)?;
     let dir = root.join(nombre);
     match std::fs::create_dir(&dir) {
         Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
         Err(e) => return Err(e).context("No se pudo crear la carpeta del proyecto"),
     }
     let state = LocalState { project_id: project_id.to_string(), ..Default::default() };
@@ -194,8 +195,9 @@ pub async fn view_download_as(root: &Path, project_id: &str, nombre: &str, ctx: 
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
     }
-    let fallo = match view_sync(&dir, nombre, ctx).await.outcome {
-        Outcome::Error { message } => Some(message),
+    let rep = view_sync(&dir, nombre, ctx).await;
+    let fallo = match &rep.outcome {
+        Outcome::Error { message } => Some(message.clone()),
         Outcome::DeletedElsewhere { .. } => Some("Ese proyecto se borró de la nube".to_string()),
         _ => None,
     };
@@ -204,5 +206,5 @@ pub async fn view_download_as(root: &Path, project_id: &str, nombre: &str, ctx: 
         let _ = std::fs::remove_dir_all(&dir);
         bail!(message);
     }
-    Ok(true)
+    Ok(Some(rep))
 }

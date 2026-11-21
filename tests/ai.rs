@@ -17,7 +17,7 @@ fn state() -> (tempfile::TempDir, Shared) {
     let t = tempfile::tempdir().unwrap();
     let root = paths::canonical(t.path()).unwrap();
     projects::create(&root, "tesis").unwrap();
-    let cfg = Config { dir: root.clone(), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let cfg = Config { dir: root.clone(), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true, mobile: false };
     let st = server::build_state(cfg).unwrap();
     st.settings.set_path(root.join("ajustes-prueba.json"));
     (t, st)

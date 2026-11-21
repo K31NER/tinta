@@ -222,7 +222,8 @@ async fn compile_loop(hub: Weak<ProjectHub>, compiler: Arc<Compiler>) {
         let Some(h) = hub.upgrade() else { return };
         // Esperar una petición sin mantener el hub vivo para siempre.
         let notified = tokio::time::timeout(Duration::from_secs(30), h.compile_requested.notified());
-        if notified.await.is_err() {
+        // En el teléfono no se compila: el PDF lo trae la nube.
+        if notified.await.is_err() || compiler.is_disabled() {
             continue;
         }
         tokio::time::sleep(COMPILE_DEBOUNCE).await;

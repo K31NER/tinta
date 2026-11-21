@@ -544,6 +544,9 @@ async fn trust_file(
 }
 
 async fn compile_project(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<CompileResult>> {
+    if st.cfg.mobile {
+        return Err(ApiError(StatusCode::CONFLICT, compile::NO_COMPILE_MOBILE.into()));
+    }
     let dir = paths::project_dir(&st.root, &name)?;
     let hub = st.collab.hub(&dir);
     // Guardar antes lo que haya pendiente en las salas abiertas del proyecto.
@@ -827,11 +830,15 @@ async fn delete_project(
     Path(name): Path<String>,
     axum::extract::Query(q): axum::extract::Query<DeleteQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let nube = q.nube.as_deref() == Some("1");
+    if nube {
+        // El teléfono nunca marca nada como borrado en la nube.
+        super::cloud_api::not_on_phone(&st)?;
+    }
     let dir = paths::project_dir(&st.root, &name)?;
     release(&st, &name)?;
     // Con el cerrojo del proyecto: ninguna sincronización corre mientras se marca y se borra.
     let _cerrojo = st.cloud.lock_project(&name).await;
-    let nube = q.nube.as_deref() == Some("1");
     if nube {
         super::cloud_api::mark_deleted(&st, &dir).await?;
     }
@@ -881,6 +888,8 @@ async fn import_project(
 async fn app_info(State(st): State<Shared>) -> Json<serde_json::Value> {
     Json(json!({
         "desktop": crate::app::is_desktop(),
+        // App del teléfono: solo lectura, sin compilar; la nube solo baja.
+        "mobile": st.cfg.mobile,
         "uninstall": crate::app::uninstall_kind(),
         "root": st.root.display().to_string(),
     }))

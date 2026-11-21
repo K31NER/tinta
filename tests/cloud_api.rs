@@ -44,7 +44,7 @@ fn state(extra: Vec<(&str, Arc<dyn Backend>)>) -> (tempfile::TempDir, Shared, Ar
     let mut m: HashMap<String, Arc<dyn Backend>> = HashMap::from([("d1".to_string(), mem.clone() as Arc<dyn Backend>)]);
     m.extend(extra.into_iter().map(|(k, v)| (k.to_string(), v)));
     let nube = t.path().join("ajustes").join("nube.json");
-    let cfg = Config { dir: t.path().join("proyectos"), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let cfg = Config { dir: t.path().join("proyectos"), port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true, mobile: false };
     let st = server::build_state_with(cfg, |root, _| {
         let store = CloudStore::new(nube);
         store.add(destino("d1")).unwrap();
@@ -641,4 +641,93 @@ async fn borrado_en_otro_equipo_no_tira_un_proyecto_abierto_en_el_editor() {
     assert!(dir.join("main.tex").exists(), "{}", st.cloud.status());
     assert!(format::load_state(&dir).unwrap().unsynced_after_delete);
     assert_eq!(st.cloud.status()["projects"]["tesis"]["moved_to_trash"], false);
+}
+
+/// Como `state`, pero en modo teléfono (`mobile: true`): la nube va en modo visor.
+fn state_movil() -> (tempfile::TempDir, Shared, Arc<MemBackend>) {
+    let mem = MemBackend::new();
+    let (t, st) = state_movil_con(mem.clone());
+    (t, st, mem)
+}
+
+/// Teléfono cuyo destino principal «d1» es `mem` (la nube de otro equipo).
+fn state_movil_con(mem: Arc<MemBackend>) -> (tempfile::TempDir, Shared) {
+    let t = tempfile::tempdir().unwrap();
+    let m: HashMap<String, Arc<dyn Backend>> = HashMap::from([("d1".to_string(), mem.clone() as Arc<dyn Backend>)]);
+    let nube = t.path().join("ajustes").join("nube.json");
+    let cfg = Config {
+        dir: t.path().join("proyectos"),
+        port: 4646,
+        compile_timeout_secs: 60,
+        max_upload_bytes: 1 << 20,
+        tex_check: true,
+        mobile: true,
+    };
+    let st = server::build_state_with(cfg, |root, _| {
+        let store = CloudStore::new(nube);
+        let mut d = destino("d1");
+        d.primary = true;
+        store.add(d).unwrap();
+        Cloud::with_backends(store, root, m)
+    })
+    .unwrap();
+    (t, st)
+}
+
+#[tokio::test]
+async fn api_app_dice_si_es_el_telefono() {
+    let (_t, st, _) = state(vec![]);
+    assert_eq!(api(&st, "GET", "/api/app", Value::Null).await.1["mobile"], false);
+    assert!(!st.cloud.viewer());
+    let (_t2, movil, _) = state_movil();
+    assert_eq!(api(&movil, "GET", "/api/app", Value::Null).await.1["mobile"], true);
+    assert!(movil.cloud.viewer());
+    assert_eq!(api(&movil, "GET", "/api/nube", Value::Null).await.1["status"]["viewer"], true);
+}
+
+#[tokio::test]
+async fn en_el_telefono_sincronizar_baja_sin_escribir_en_la_nube() {
+    // Un escritorio respalda «tesis» en la misma nube.
+    let (_t, pc, mem) = state(vec![]);
+    let dir = proyecto(&pc, "tesis");
+    std::fs::create_dir_all(dir.join(".tinta/build")).unwrap();
+    std::fs::write(dir.join(".tinta/build/main.pdf"), "%PDF-1.5\nx\n%%EOF\n").unwrap();
+    respaldar(&pc, "tesis").await;
+
+    // El teléfono lee la misma nube.
+    let (_t2, movil) = state_movil_con(mem.clone());
+    let antes = mem.keys();
+    movil.cloud.sync_now(None).await.unwrap();
+    assert_eq!(std::fs::read_to_string(movil.root.join("tesis/main.tex")).unwrap(), lineas(10));
+    let r = server::local_router(movil.clone())
+        .oneshot(Request::builder().uri("/api/projects/tesis/pdf").header("host", H).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(mem.keys(), antes, "el teléfono no escribe en la nube");
+}
+
+#[tokio::test]
+async fn en_el_telefono_lo_que_escribe_en_la_nube_se_rechaza() {
+    let (_t, st, mem) = state_movil();
+    let dir = proyecto(&st, "tesis");
+    format::save_state(&dir, &format::LocalState { project_id: "00112233aabbccdd".into(), ..Default::default() }).unwrap();
+    let antes = mem.keys();
+    for (m, u, body) in [
+        ("POST", "/api/nube/proyectos/tesis/volver-a-respaldar", Value::Null),
+        ("POST", "/api/nube/proyectos/tesis/conflictos", json!({ "seen": [], "resolutions": [] })),
+        ("DELETE", "/api/projects/tesis?nube=1", Value::Null),
+    ] {
+        let (c, v) = api(&st, m, u, body).await;
+        assert_eq!(c, StatusCode::CONFLICT, "{m} {u}: {v}");
+        assert_eq!(v["error"], "No disponible en el teléfono", "{m} {u}: {v}");
+    }
+    assert!(dir.is_dir(), "no se borró");
+    assert_eq!(format::load_state(&dir).unwrap().project_id, "00112233aabbccdd");
+    assert_eq!(mem.keys(), antes);
+    // Compilar tampoco: el teléfono no tiene TeX.
+    let (c, v) = api(&st, "POST", "/api/projects/tesis/compile", Value::Null).await;
+    assert_eq!(c, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"], "No se compila en el teléfono");
+    assert!(!tinta::compile::build_dir(&dir).join("main.pdf").exists());
 }

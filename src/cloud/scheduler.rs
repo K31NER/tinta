@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -37,6 +38,8 @@ const GC_EVERY: Duration = Duration::from_secs(24 * 3600);
 const MAX_SLEEP: Duration = Duration::from_secs(30);
 /// Clave del trabajo «todos los proyectos» (ningún proyecto se llama así).
 const ALL: &str = "";
+/// Modo visor (teléfono): una vuelta de todos cada tanto, sea cual sea el horario guardado.
+const VIEWER_EVERY_MIN: u32 = 15;
 
 /// Un trabajo (un proyecto o «todos»): si corre, si hay otra vuelta pendiente y cuántas
 /// vueltas lleva terminadas (los que esperan miran este contador).
@@ -95,6 +98,8 @@ pub struct Cloud {
     /// Guarda lo pendiente del editor de un proyecto y dice si tiene archivos abiertos (ver
     /// `set_editor`). Sin él, ningún proyecto cuenta como abierto.
     editor: OnceLock<EditorHook>,
+    /// Modo visor (la app del teléfono): solo baja; nunca sube, marca ni limpia nada.
+    viewer: AtomicBool,
 }
 
 /// Ver `Cloud::set_editor`.
@@ -125,6 +130,7 @@ impl Cloud {
             wake: Notify::new(),
             stopped: CancellationToken::new(),
             editor: OnceLock::new(),
+            viewer: AtomicBool::new(false),
         })
     }
 
@@ -132,6 +138,19 @@ impl Cloud {
     /// que el editor aún no ha guardado y devuelve si tiene archivos abiertos. Bloquea (E/S).
     pub fn set_editor(&self, f: EditorHook) {
         let _ = self.editor.set(f);
+    }
+
+    /// Modo visor (teléfono): cada vuelta deja cada proyecto igual a la cabeza más reciente
+    /// del destino principal (`engine::view_sync`) y baja los que solo están en la nube. Al
+    /// arrancar, cada 15 min (sea cual sea el horario guardado) y con `sync_now`; guardar no
+    /// programa nada y nunca se sube, se marca ni se limpia nada en la nube.
+    pub fn set_viewer(&self, on: bool) {
+        self.viewer.store(on, Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    pub fn viewer(&self) -> bool {
+        self.viewer.load(Ordering::SeqCst)
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -164,6 +183,9 @@ impl Cloud {
 
     /// Un proyecto se guardó o cambió en disco. Barato y no bloquea: solo apunta la hora.
     pub fn saved(&self, project_dir: &Path) {
+        if self.viewer() {
+            return;
+        }
         let Some(name) = self.name_of(project_dir) else { return };
         self.lock().dirty.insert(name, Instant::now());
         self.wake.notify_one();
@@ -355,7 +377,12 @@ impl Cloud {
         }
         for nombre in engine::download_names(&p.name) {
             let _cerrojo = self.lock_project(&nombre).await;
-            if engine::download_as(&self.root, project_id, &nombre, &ctx).await? {
+            if self.viewer() {
+                if let Some(rep) = engine::view_download_as(&self.root, project_id, &nombre, &ctx).await? {
+                    self.record(&nombre, &rep, &self.dest_ids(&s));
+                    return Ok(nombre);
+                }
+            } else if engine::download_as(&self.root, project_id, &nombre, &ctx).await? {
                 self.lock().projects.insert(nombre.clone(), json!({ "state": "pulled", "files": 0, "skipped": [] }));
                 return Ok(nombre);
             }
@@ -386,6 +413,14 @@ impl Cloud {
             },
             Ok((targets, mut errs)) => {
                 let ctx = Ctx { targets: &targets, sync: s.sync, device: &s.device_id, device_name: &s.device_name };
+                if self.viewer() {
+                    // Solo baja: ni editor que guardar, ni subidas, ni limpieza.
+                    let mut rep = engine::view_sync(&dir, name, &ctx).await;
+                    rep.target_errors.append(&mut errs);
+                    let ids = self.dest_ids(&s);
+                    self.record(name, &rep, &ids);
+                    return;
+                }
                 // Lo escrito en el editor cuenta, y un proyecto abierto no va a la papelera.
                 let en_editor = match self.editor.get().cloned() {
                     Some(f) => {
@@ -403,10 +438,15 @@ impl Cloud {
                 rep
             }
         };
+        let ids = self.dest_ids(&s);
+        self.record(name, &rep, &ids);
+    }
+
+    /// Ids de los destinos, el principal primero.
+    fn dest_ids(&self, s: &CloudSettings) -> Vec<String> {
         let mut ids: Vec<_> = s.destinations.iter().collect();
         ids.sort_by_key(|d| !d.primary);
-        let ids: Vec<String> = ids.into_iter().map(|d| d.id.clone()).collect();
-        self.record(name, &rep, &ids);
+        ids.into_iter().map(|d| d.id.clone()).collect()
     }
 
     /// Limpieza de cada destino que respondió, como mucho una vez al día por proyecto y destino.
@@ -484,6 +524,10 @@ impl Cloud {
         }
         let mut v = serde_json::to_value(&rep.outcome).unwrap_or_else(|_| json!({ "state": "error" }));
         v["skipped"] = json!(rep.skipped);
+        if rep.several_heads {
+            // Modo visor: la interfaz avisa de que se muestra la versión más reciente.
+            v["several_heads"] = json!(true);
+        }
         g.projects.insert(name.to_string(), v);
 
         if fallo && rep.target_errors.is_empty() {
@@ -520,7 +564,7 @@ impl Cloud {
             let (mut rx, target) = self.request(&n);
             let _ = rx.wait_for(|c| *c >= target).await;
         }
-        if s.sync && !self.stopped.is_cancelled() {
+        if (s.sync || self.viewer()) && !self.stopped.is_cancelled() {
             self.download_new(&s).await;
         }
     }
@@ -561,11 +605,22 @@ impl Cloud {
                 // Con el cerrojo de ese nombre: nadie sincroniza la carpeta mientras se baja
                 // (ni mientras se borra si la descarga falla).
                 let _cerrojo = self.lock_project(&nombre).await;
-                match engine::download_as(&self.root, &r.id, &nombre, &ctx).await {
-                    Ok(false) => continue,
-                    Ok(true) => {
+                // En modo visor, el informe (con el aviso de varias cabezas) queda en el estado.
+                let bajado = if self.viewer() {
+                    engine::view_download_as(&self.root, &r.id, &nombre, &ctx).await.map(|r| r.map(Some))
+                } else {
+                    engine::download_as(&self.root, &r.id, &nombre, &ctx).await.map(|b| b.then_some(None))
+                };
+                match bajado {
+                    Ok(None) => continue,
+                    Ok(Some(rep)) => {
                         tracing::info!("Respaldo en la nube: proyecto «{nombre}» bajado de la nube");
-                        self.lock().projects.insert(nombre, json!({ "state": "pulled", "files": 0, "skipped": [] }));
+                        match rep {
+                            Some(rep) => self.record(&nombre, &rep, &self.dest_ids(s)),
+                            None => {
+                                self.lock().projects.insert(nombre, json!({ "state": "pulled", "files": 0, "skipped": [] }));
+                            }
+                        }
                     }
                     Err(e) => tracing::warn!("Respaldo en la nube: no se pudo bajar «{}»: {e:#}", r.name),
                 }
@@ -578,7 +633,7 @@ impl Cloud {
     /// sincronizar activo, todos los proyectos. Termina al cancelarse `shutdown`.
     pub async fn run(self: Arc<Self>, shutdown: CancellationToken) {
         let s = self.store.load();
-        if s.sync && !s.destinations.is_empty() {
+        if (s.sync || self.viewer()) && !s.destinations.is_empty() {
             self.request(ALL);
         }
         loop {
@@ -597,6 +652,7 @@ impl Cloud {
     /// Lanza lo que toca ahora y devuelve cuánto dormir hasta lo siguiente.
     fn tick(self: &Arc<Self>) -> Duration {
         let s = self.store.load();
+        let viewer = self.viewer();
         let now = Instant::now();
         let quiet = *self.quiet.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = now + MAX_SLEEP;
@@ -604,8 +660,9 @@ impl Cloud {
         let mut todos = false;
         {
             let mut g = self.lock();
-            let activo = !s.destinations.is_empty() && s.mode != Mode::Manual;
-            if activo && s.mode == Mode::Save {
+            // El visor no mira el horario guardado: siempre cada `VIEWER_EVERY_MIN`.
+            let activo = !s.destinations.is_empty() && (viewer || s.mode != Mode::Manual);
+            if activo && !viewer && s.mode == Mode::Save {
                 let listos: Vec<String> = g.dirty.iter().filter(|(_, t)| **t + quiet <= now).map(|(n, _)| n.clone()).collect();
                 for n in listos {
                     g.dirty.remove(&n);
@@ -617,10 +674,11 @@ impl Cloud {
             } else {
                 g.dirty.clear();
             }
-            if activo && s.mode == Mode::Interval {
-                let every = Duration::from_secs(60 * u64::from(s.interval_min.max(1)));
+            if activo && (viewer || s.mode == Mode::Interval) {
+                let mins = if viewer { VIEWER_EVERY_MIN } else { s.interval_min };
+                let every = Duration::from_secs(60 * u64::from(mins.max(1)));
                 let at = match g.next_interval {
-                    Some((m, at)) if m == s.interval_min => at,
+                    Some((m, at)) if m == mins => at,
                     _ => now + every,
                 };
                 let at = if at <= now {
@@ -629,7 +687,7 @@ impl Cloud {
                 } else {
                     at
                 };
-                g.next_interval = Some((s.interval_min, at));
+                g.next_interval = Some((mins, at));
                 next = next.min(at);
             } else {
                 g.next_interval = None;
@@ -660,7 +718,7 @@ impl Cloud {
                     d.waiting.clear();
                 }
             }
-            if s.sync && !s.destinations.is_empty() {
+            if (s.sync || viewer) && !s.destinations.is_empty() {
                 due.extend(g.opened.drain());
             } else {
                 g.opened.clear();
@@ -680,7 +738,7 @@ impl Cloud {
     }
 
     /// Estado para la interfaz:
-    /// `{ health, destinations: [{id, ok, last_ok, error}], projects: { nombre: {state, …} }, pending: [nombre] }`.
+    /// `{ health, destinations: [{id, ok, last_ok, error}], projects: { nombre: {state, …} }, pending: [nombre], viewer }`.
     pub fn status(&self) -> Value {
         let health = self.store.health();
         let s = self.store.load();
@@ -703,6 +761,6 @@ impl Cloud {
         // Guardados que esperan la pausa del modo «al guardar» para subir.
         let mut pending: Vec<&String> = g.dirty.keys().collect();
         pending.sort();
-        json!({ "health": health, "destinations": destinations, "projects": projects, "pending": pending })
+        json!({ "health": health, "destinations": destinations, "projects": projects, "pending": pending, "viewer": self.viewer() })
     }
 }

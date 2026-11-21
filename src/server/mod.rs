@@ -99,6 +99,11 @@ pub fn build_state_with(cfg: Config, make_cloud: impl FnOnce(PathBuf, PathBuf) -
     let nube_path = settings_path.parent().map(|d| d.join("nube.json")).unwrap_or_else(|| root.join(".tinta-nube.json"));
     let cloud = make_cloud(root.clone(), nube_path);
     let collab = Collab::new(Arc::new(Compiler::new(Duration::from_secs(cfg.compile_timeout_secs), cfg.tex_check)));
+    if cfg.mobile {
+        // Teléfono: la nube solo baja y no se compila (no hay TeX).
+        cloud.set_viewer(true);
+        collab.compiler().disable();
+    }
     let c = cloud.clone();
     let _ = collab.on_saved.set(Arc::new(move |dir: &std::path::Path| c.saved(dir)));
     let c = cloud.clone();

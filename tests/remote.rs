@@ -81,7 +81,7 @@ fn state() -> (tempfile::TempDir, Shared) {
     let root = paths::canonical(t.path()).unwrap();
     projects::create(&root, "tesis").unwrap();
     projects::create(&root, "otro").unwrap();
-    let cfg = Config { dir: root, port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true };
+    let cfg = Config { dir: root, port: 4646, compile_timeout_secs: 60, max_upload_bytes: 1 << 20, tex_check: true, mobile: false };
     let st = server::build_state(cfg).unwrap();
     st.set_public_host(Some(PUBLIC.into()));
     (t, st)
