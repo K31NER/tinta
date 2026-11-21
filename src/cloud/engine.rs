@@ -71,6 +71,32 @@ impl FileConflict {
 /// Mensaje de `resolve` cuando los conflictos ya no son los que vio el usuario (la API responde 409).
 pub const STALE: &str = "El proyecto cambió mientras tanto: revisa de nuevo los conflictos antes de aplicar";
 
+/// Error de un destino escrito por una versión más nueva de Tinta: no se escribe ni se limpia.
+pub const NEWER_FORMAT: &str = "Este destino usa un formato más nuevo de Tinta; actualiza la aplicación";
+
+/// Lee `tinta/formato.json` del destino: `Ok(true)` si está y esta versión lo entiende,
+/// `Ok(false)` si falta. Si es de una versión más nueva o está dañado, falla (y quien llama no
+/// escribe ni borra nada en ese destino; el archivo nunca se sobrescribe).
+async fn check_format(b: &dyn Backend) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Formato {
+        version: u64,
+    }
+    let Some(d) = b.get(format::FORMAT_KEY).await? else { return Ok(false) };
+    let f: Formato = serde_json::from_slice(&d)
+        .map_err(|_| anyhow::anyhow!("El archivo tinta/formato.json del destino está dañado; no se escribe nada en él"))?;
+    if f.version > format::FORMAT_VERSION {
+        bail!("{NEWER_FORMAT}");
+    }
+    Ok(true)
+}
+
+/// Escribe `tinta/formato.json` si falta (antes de la primera escritura en el destino).
+async fn write_format(b: &dyn Backend) -> Result<()> {
+    let v = serde_json::json!({ "version": format::FORMAT_VERSION });
+    b.put(format::FORMAT_KEY, serde_json::to_vec(&v)?).await
+}
+
 /// Error cuando el proyecto local se queda sin archivos y la nube sí los tiene.
 pub const EMPTY: &str = "El proyecto quedó vacío; no se sube para no borrarlo en otros equipos";
 
@@ -281,23 +307,25 @@ async fn run(
     // Lectura del principal: marca de borrado y, si toca unir, sus commits. Con un conflicto
     // pendiente se recalcula aunque no se sincronice: mientras siga, el proyecto no sube nada.
     let unir = ctx.sync || resolution.is_some() || state.conflict;
-    let leido: Result<(Option<Deleted>, Vec<Commit>)> = async {
+    // Un principal con un formato más nuevo (o dañado) cuenta como caído: no se lee ni se escribe.
+    let leido: Result<(bool, Option<Deleted>, Vec<Commit>)> = async {
+        let formato = check_format(primary.backend.as_ref()).await?;
         let marca = remote.deleted(&pid).await?;
         let commits = if unir && marca.is_none() { remote.commits(&pid).await? } else { Vec::new() };
-        Ok((marca, commits))
+        Ok((formato, marca, commits))
     }
     .await;
-    let (commits, principal_caido) = match leido {
-        Ok((Some(d), _)) => {
+    let (commits, principal_caido, formato_principal) = match leido {
+        Ok((_, Some(d), _)) => {
             // Abierto en el editor cuenta como cambio sin subir: no se tira lo que alguien edita.
             let sin_subir = !rep.skipped.is_empty() || en_editor;
             return borrado_en_otro_equipo(&dir, name, &mut state, &d, &l0, primary, sin_subir).await;
         }
-        Ok((None, c)) => (c, None),
+        Ok((f, None, c)) => (c, None, f),
         // Sin poder leer el principal no se une ni se escribe nada, pero los secundarios
         // reciben el estado local (salvo con un conflicto pendiente o al resolver).
         Err(e) if state.conflict || resolution.is_some() => return Err(e),
-        Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+        Err(e) => (Vec::new(), Some(format!("{e:#}")), false),
     };
 
     let folded = if unir && principal_caido.is_none() {
@@ -352,12 +380,14 @@ async fn run(
         if i == 0 && principal_caido.is_some() {
             continue;
         }
-        let plan = if i == 0 && unir {
-            Ok(plan_from_heads(&commits, &folded.merged, &files, pdf_sel))
-        } else if i == 0 {
-            plan_from_base(t, &pid, state.bases.get(&t.id), &files, pdf_sel).await
-        } else {
-            secondary_plan(t, &pid, state.bases.get(&t.id), &files, pdf_sel).await
+        // `tinta/formato.json` de este destino: si es más nuevo o está dañado, no se toca.
+        let formato = if i == 0 { Ok(formato_principal) } else { check_format(t.backend.as_ref()).await };
+        let formato_presente = matches!(formato, Ok(true));
+        let plan = match formato {
+            Err(e) => Err(e),
+            Ok(_) if i == 0 && unir => Ok(plan_from_heads(&commits, &folded.merged, &files, pdf_sel)),
+            Ok(_) if i == 0 => plan_from_base(t, &pid, state.bases.get(&t.id), &files, pdf_sel).await,
+            Ok(_) => secondary_plan(t, &pid, state.bases.get(&t.id), &files, pdf_sel).await,
         };
         let r = match plan {
             Ok(Plan::Nothing) => Ok(None),
@@ -367,7 +397,13 @@ async fn run(
             }
             Ok(Plan::Upload { parents, parent_time, prev, pdf: con_pdf }) => {
                 let nuevo = NewCommit { project: &pid, name, device: &device, device_name: ctx.device_name, parents, parent_time };
-                let c = upload(t, &dir, nuevo, &files, con_pdf, pdf.as_ref()).await;
+                let c = async {
+                    if !formato_presente {
+                        write_format(t.backend.as_ref()).await?;
+                    }
+                    upload(t, &dir, nuevo, &files, con_pdf, pdf.as_ref()).await
+                }
+                .await;
                 c.map(|id| {
                     state.bases.insert(t.id.clone(), id);
                     Some(diff_count(&files, &prev))
@@ -788,6 +824,10 @@ pub async fn mark_deleted(dir: &Path, ctx: &Ctx<'_>) -> Result<()> {
 /// Quien llama (Task 9) no debe ejecutarla a la vez que una sincronización de ese destino.
 pub async fn gc(project_id: &str, target: &Target, protected: &[String]) -> Result<()> {
     let b = target.backend.as_ref();
+    // Un destino de una versión más nueva (o con el formato dañado) no se limpia.
+    if !check_format(b).await? {
+        write_format(b).await?;
+    }
     let prefijo = format!("{PREFIX}proyectos/");
     let mut por_proyecto: HashMap<String, Vec<Commit>> = HashMap::new();
     for k in b.list(&prefijo).await? {

@@ -51,6 +51,10 @@ pub struct Deleted {
     pub last_commit: Option<String>,
 }
 
+/// `tinta/formato.json`: `{"version": N}`. Esta versión de Tinta escribe y entiende la 1.
+pub const FORMAT_KEY: &str = "tinta/formato.json";
+pub const FORMAT_VERSION: u64 = 1;
+
 pub fn object_key(sha: &str) -> String {
     format!("{PREFIX}objetos/{sha}")
 }

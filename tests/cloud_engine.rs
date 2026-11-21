@@ -105,7 +105,8 @@ async fn primer_respaldo_sube_objetos_y_un_commit() {
     // Dos archivos y el PDF compilado (que va aparte, en `pdf`).
     assert_eq!(objetos(&b), 3);
     assert_eq!(commits(&b, &pc.pid()).await.len(), 1);
-    assert_eq!(keys.len(), 4, "{keys:?}");
+    assert_eq!(keys.len(), 5, "{keys:?}");
+    assert!(keys.contains(&"tinta/formato.json".to_string()));
     assert!(keys.iter().all(|k| !k.contains(".tinta")));
     assert!(format::load_state(&pc.dir()).unwrap().bases.contains_key("principal"));
 }
@@ -418,14 +419,15 @@ async fn dos_destinos_y_uno_caido() {
     assert!(b2.keys().is_empty());
     let estado = format::load_state(&pc.dir()).unwrap();
     assert!(estado.bases.contains_key("principal") && !estado.bases.contains_key("copia"));
-    assert_eq!(b1.keys().len(), 3);
+    // Dos objetos, el commit y `tinta/formato.json`.
+    assert_eq!(b1.keys().len(), 4);
 
     b2.fail_next_puts(0);
     let r = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
     assert!(r.target_errors.is_empty());
     assert!(matches!(r.outcome, Outcome::Uploaded { .. }), "{:?}", r.outcome);
-    assert_eq!(b1.keys().len(), 3, "el principal ya estaba al día");
-    assert_eq!(b2.keys().len(), 3);
+    assert_eq!(b1.keys().len(), 4, "el principal ya estaba al día");
+    assert_eq!(b2.keys().len(), 4);
     assert!(format::load_state(&pc.dir()).unwrap().bases.contains_key("copia"));
     assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
 }
@@ -631,7 +633,7 @@ async fn principal_caido_no_impide_respaldar_en_el_secundario() {
     assert_eq!(r.target_errors.len(), 1);
     assert_eq!(r.target_errors[0].0, "principal");
     assert!(b1.keys().is_empty());
-    assert_eq!(b2.keys().len(), 2, "objeto + commit en la copia");
+    assert_eq!(b2.keys().len(), 3, "objeto + commit + formato.json en la copia");
     let estado = format::load_state(&pc.dir()).unwrap();
     assert!(estado.bases.contains_key("copia") && !estado.bases.contains_key("principal"));
     assert_eq!(pc.leer("main.tex"), DIEZ);
@@ -650,7 +652,7 @@ async fn principal_caido_no_impide_respaldar_en_el_secundario() {
     b1.fail_reads(false);
     let r = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
     assert!(matches!(r.outcome, Outcome::Uploaded { .. }), "{:?}", r.outcome);
-    assert_eq!(b1.keys().len(), 2);
+    assert_eq!(b1.keys().len(), 3, "objeto + commit + formato.json");
 }
 
 #[tokio::test]
@@ -947,4 +949,67 @@ async fn limpieza_trata_el_pdf_como_un_objeto_mas() {
     assert!(hay("%PDF v24") && hay("%PDF v5"), "los PDF de los commits conservados se quedan");
     assert!(!hay("%PDF v0") && !hay("%PDF v4"), "los de los commits borrados se van");
     assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+}
+
+const FORMATO: &str = "tinta/formato.json";
+
+#[tokio::test]
+async fn formato_ausente_se_escribe() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    assert!(matches!(pc.sync(&t).await, Outcome::Uploaded { .. }));
+    let v: serde_json::Value = serde_json::from_slice(&b.get(FORMATO).await.unwrap().unwrap()).unwrap();
+    assert_eq!(v, serde_json::json!({ "version": 1 }));
+}
+
+#[tokio::test]
+async fn formato_mas_nuevo_no_escribe_ni_limpia() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    for i in 0..=24 {
+        pc.escribir("main.tex", format!("v{i}\n"));
+        pc.sync(&t).await;
+    }
+    let pid = pc.pid();
+    b.put(FORMATO, br#"{"version":2}"#.to_vec()).await.unwrap();
+    let antes = b.keys();
+    pc.escribir("main.tex", "otra\n");
+    let rep = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
+    assert!(matches!(&rep.outcome, Outcome::Error { message } if message.contains("formato más nuevo")), "{rep:?}");
+    assert!(rep.target_errors.iter().any(|(id, m)| id == "principal" && m.contains("actualiza la aplicación")), "{rep:?}");
+    assert_eq!(b.keys(), antes, "no se escribe nada");
+    assert_eq!(pc.leer("main.tex"), "otra\n");
+    let e = tinta::cloud::engine::gc(&pid, &t[0], &[]).await.unwrap_err();
+    assert!(format!("{e:#}").contains("formato más nuevo"), "{e:#}");
+    assert_eq!(b.keys(), antes, "no se borra nada");
+    assert_eq!(b.get(FORMATO).await.unwrap().unwrap(), br#"{"version":2}"#);
+
+    // Un secundario con formato nuevo falla solo él; el principal sigue respaldando.
+    let b1 = MemBackend::new();
+    let dos = vec![
+        Target { id: "principal".into(), backend: b1.clone() },
+        Target { id: "copia".into(), backend: b.clone() },
+    ];
+    let otro = Equipo::new("cel", "Celular");
+    otro.escribir("main.tex", DIEZ);
+    let rep = sync_project(&otro.dir(), "tesis", &otro.ctx(&dos)).await;
+    assert!(matches!(rep.outcome, Outcome::Uploaded { .. }), "{rep:?}");
+    assert!(rep.target_errors.iter().any(|(id, m)| id == "copia" && m.contains("formato más nuevo")), "{rep:?}");
+    assert_eq!(b.keys(), antes);
+}
+
+#[tokio::test]
+async fn formato_danado_no_se_sobrescribe() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    b.put(FORMATO, b"{roto".to_vec()).await.unwrap();
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    let rep = sync_project(&pc.dir(), "tesis", &pc.ctx(&t)).await;
+    assert!(matches!(rep.outcome, Outcome::Error { .. }), "{rep:?}");
+    assert_eq!(b.keys(), vec![FORMATO.to_string()]);
+    assert_eq!(b.get(FORMATO).await.unwrap().unwrap(), b"{roto");
 }
