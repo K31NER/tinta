@@ -39,7 +39,12 @@ pub fn run() {
             unsafe { std::env::set_var("TINTA_SETTINGS", data.join("ajustes.toml")) };
             let running = tauri::async_runtime::block_on(start_server(&data))?;
             let url: tauri::Url = format!("http://127.0.0.1:{}/movil", running.port).parse()?;
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url)).build()?;
+            let local = format!("http://127.0.0.1:{}/", running.port);
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                // El WebView solo muestra Tinta; los enlaces externos los abre la página con el
+                // navegador del sistema (puente `TintaAndroid` en MainActivity.kt).
+                .on_navigation(move |u| u.as_str().starts_with(&local))
+                .build()?;
             app.manage(running);
             Ok(())
         })

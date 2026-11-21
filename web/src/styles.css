@@ -1359,6 +1359,11 @@ body.m-page { overflow: hidden; }
 .m-scroll-wrap > .m-scroll { overflow: visible; flex: none; }
 .m-pad { padding: 0 var(--m-gutter-x); }
 .m-last { margin: 10px 2px 12px; color: var(--muted); font-size: 13px; }
+.m-search { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 0 12px; min-height: 44px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-elev); color: var(--muted); }
+.m-search[hidden] { display: none; }
+.m-search:focus-within { border-color: var(--accent); }
+.m-search svg { flex: none; width: 18px; height: 18px; }
+.m-search-input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; padding: 10px 0; }
 .m-alert { margin-bottom: 12px; }
 @media (min-width: 800px) {
   .m-screen { width: 100%; max-width: 960px; margin: 0 auto; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CloudOverview, CloudProjectStatus } from "../api.ts";
-import { agoLabel, isSyncing, lastSync, lastSyncLabel, projectLine, projectNames } from "./status.ts";
+import { agoLabel, isSyncing, lastSync, lastSyncLabel, filterNames, projectLine, projectNames } from "./status.ts";
 
 const overview = (projects: Record<string, CloudProjectStatus>, extra: { last?: (number | null)[]; destinations?: number; running?: boolean } = {}): CloudOverview => ({
   settings: {
@@ -77,4 +77,13 @@ test("nombres_de_proyectos", () => {
   // Borrado en la nube y ya no está aquí: no se lista.
   const del = overview({ viejo: { state: "deleted_elsewhere", moved_to_trash: true } });
   assert.deepEqual(projectNames([], del), []);
+});
+
+test("filterNames: busca sin tildes ni mayúsculas, y vacío deja todo", () => {
+  const names = ["Apuntes de cálculo", "Carta", "Tesis doctoral"];
+  assert.deepEqual(filterNames(names, ""), names);
+  assert.deepEqual(filterNames(names, "  "), names);
+  assert.deepEqual(filterNames(names, "CALC"), ["Apuntes de cálculo"]);
+  assert.deepEqual(filterNames(names, "tesis doc"), ["Tesis doctoral"]);
+  assert.deepEqual(filterNames(names, "xyz"), []);
 });

@@ -12,7 +12,7 @@ import { icons } from "../icons";
 import { PdfView, pdfFindControl, pdfZoomControl } from "../pdf";
 import { dirEntries, fileKind, formatSize, parentDir } from "./files";
 import { parseRoute, routeUrl, type Route } from "./route";
-import { isSyncing, lastSyncLabel, projectLine, projectNames } from "./status";
+import { filterNames, isSyncing, lastSyncLabel, projectLine, projectNames } from "./status";
 
 const POLL_MS = 5000;
 /** Tras pulsar «Sincronizar», el botón sigue girando al menos esto aunque el servidor aún no diga nada. */
@@ -73,12 +73,16 @@ export function renderMobile(app: HTMLElement): void {
   const listErr = h("p", { class: "error-msg m-pad", role: "alert" });
   const health = h("div", { class: "cloud-alert m-alert", role: "alert", hidden: true });
   const list = h("div", { class: "m-list" });
+  // Buscador: filtra la lista por nombre mientras se escribe.
+  const searchInput = h("input", { type: "search", class: "m-search-input", placeholder: "Buscar proyecto", "aria-label": "Buscar proyecto", enterkeyhint: "search" }) as HTMLInputElement;
+  const search = h("label", { class: "m-search", hidden: true }, icons.search(), searchInput);
+  searchInput.addEventListener("input", () => paintProjects());
   const projectsEl = h("div", { class: "m-view" },
     h("header", { class: "m-bar" },
       h("span", { class: "m-brand" }, icons.logo(), h("span", {}, "Tinta")),
       h("span", { class: "m-grow" }),
       syncBtn),
-    h("div", { class: "m-scroll" }, lastLine, health, listErr, list));
+    h("div", { class: "m-scroll" }, lastLine, health, listErr, search, list));
 
   syncBtn.addEventListener("click", async () => {
     listErr.textContent = "";
@@ -130,7 +134,10 @@ export function renderMobile(app: HTMLElement): void {
         h("h2", {}, "Aún no hay proyectos en tu nube"),
         h("p", {}, "Respáldalos desde Tinta en el PC: aparecerán aquí al sincronizar.")));
     }
-    items.push(...names.map(projectCard));
+    search.hidden = names.length < 2;
+    const shown = search.hidden ? names : filterNames(names, searchInput.value);
+    items.push(...shown.map(projectCard));
+    if (names.length && !shown.length) items.push(h("p", { class: "m-empty-line" }, "Ningún proyecto coincide con la búsqueda."));
     if (loadError) items.push(h("p", { class: "error-msg m-pad" }, loadError));
     list.replaceChildren(...items);
   }
@@ -156,7 +163,11 @@ export function renderMobile(app: HTMLElement): void {
     let pages = 0;
     view.onPages = (n) => { pages = n; counter.textContent = n ? `${Math.max(1, view.currentPage)} / ${n}` : ""; };
     view.onPage = (n) => { counter.textContent = pages ? `${n} / ${pages}` : ""; };
-    const tools = h("div", { class: "m-pdf-tools", hidden: true }, pdfZoomControl(view), h("span", { class: "m-grow" }), counter, finder.button);
+    // Compartir (app de Android): el menú del sistema para mandarlo o guardarlo en Archivos/Drive.
+    const share = h("button", { type: "button", class: "btn ghost m-icon-btn", "aria-label": "Compartir el PDF", title: "Compartir el PDF",
+      onclick: () => androidBridge()?.sharePdf(`/api/projects/${encodeURIComponent(name)}/pdf`, `${name}.pdf`) }, icons.share());
+    share.hidden = !androidBridge();
+    const tools = h("div", { class: "m-pdf-tools", hidden: true }, pdfZoomControl(view), h("span", { class: "m-grow" }), counter, finder.button, share);
     const pdfPane = h("div", { class: "m-pdf" }, tools,
       h("div", { class: "pdf-stage m-pdf-stage" }, view.el, finder.bar));
     let hasPdf = false;
@@ -372,3 +383,23 @@ export function renderMobile(app: HTMLElement): void {
   // La primera vuelta lee también la lista de proyectos (la firma del estado cambia siempre).
   void poll();
 }
+
+/** Puente con la app de Android (MainActivity.kt). No existe en el navegador. */
+interface AndroidBridge {
+  sharePdf(path: string, fileName: string): void;
+  openUrl(url: string): void;
+}
+
+function androidBridge(): AndroidBridge | null {
+  return (window as unknown as { TintaAndroid?: AndroidBridge }).TintaAndroid ?? null;
+}
+
+// En la app de Android, los enlaces externos (ayuda de las claves…) se abren en el navegador
+// del sistema: el WebView de la app solo muestra Tinta.
+document.addEventListener("click", (e) => {
+  const bridge = androidBridge();
+  const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+  if (!bridge || !a || a.origin === location.origin || !/^https?:$/.test(a.protocol)) return;
+  e.preventDefault();
+  bridge.openUrl(a.href);
+});

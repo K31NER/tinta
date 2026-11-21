@@ -64,3 +64,12 @@ export function projectNames(local: string[], o: CloudOverview | null): string[]
   }
   return [...names].sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base", numeric: true }));
 }
+
+/** Quita tildes y pasa a minúsculas, para buscar «calculo» y encontrar «Cálculo». */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Proyectos cuyo nombre contiene lo buscado (sin tildes ni mayúsculas). Vacío: todos. */
+export function filterNames(names: string[], query: string): string[] {
+  const q = fold(query.trim());
+  return q ? names.filter((n) => fold(n).includes(q)) : names;
+}
