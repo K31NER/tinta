@@ -1,0 +1,18 @@
+[package]
+name = "tinta-mobile"
+version = "0.5.0"
+edition = "2024"
+description = "Tinta para Android: ver los proyectos respaldados en la nube (solo lectura)"
+license = "MIT"
+
+[lib]
+name = "tinta_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tinta = { path = ".." }
+anyhow = "1"
+tauri = { version = "2", features = [] }

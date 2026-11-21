@@ -5150,6 +5150,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinta-mobile"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "tauri",
+ "tauri-build",
+ "tinta",
+]
+
+[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
