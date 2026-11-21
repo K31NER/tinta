@@ -731,3 +731,12 @@ async fn en_el_telefono_lo_que_escribe_en_la_nube_se_rechaza() {
     assert_eq!(v["error"], "No se compila en el teléfono");
     assert!(!tinta::compile::build_dir(&dir).join("main.pdf").exists());
 }
+
+#[tokio::test]
+async fn la_interfaz_del_telefono_se_sirve_en_movil() {
+    let (_t, st, _) = state(vec![]);
+    for uri in ["/movil", "/movil/p/tesis", "/movil/nube"] {
+        let r = server::local_router(st.clone()).oneshot(Request::builder().uri(uri).header("host", H).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{uri}");
+    }
+}

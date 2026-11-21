@@ -38,6 +38,9 @@ pub fn routes() -> Router<Shared> {
         // La página de la nube (la app web decide qué mostrar).
         .route("/nube", get(super::assets::index))
         .route("/nube/{*rest}", get(super::assets::index))
+        // Interfaz del teléfono (app de Android).
+        .route("/movil", get(super::assets::index))
+        .route("/movil/{*rest}", get(super::assets::index))
 }
 
 /// Quita de un mensaje cualquier secreto del destino (los servicios no deberían devolverlos,
