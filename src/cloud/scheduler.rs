@@ -381,9 +381,8 @@ impl Cloud {
         }
         let rep = match self.targets(&s) {
             Err((id, message)) => SyncReport {
-                outcome: Outcome::Error { message: message.clone() },
-                skipped: Vec::new(),
-                target_errors: vec![(id, message)],
+                target_errors: vec![(id, message.clone())],
+                ..SyncReport::new(Outcome::Error { message })
             },
             Ok((targets, mut errs)) => {
                 let ctx = Ctx { targets: &targets, sync: s.sync, device: &s.device_id, device_name: &s.device_name };
