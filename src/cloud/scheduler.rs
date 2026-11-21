@@ -379,11 +379,24 @@ impl Cloud {
     }
 
     /// Tras resolver conflictos desde la interfaz: el estado del proyecto pasa a ser el
-    /// resultado (si no, seguiría diciendo «conflicto» hasta la vuelta siguiente).
+    /// resultado (si no, seguiría diciendo «conflicto» hasta la vuelta siguiente). Si la
+    /// resolución falla (p. ej. no se pudo subir), el conflicto se sigue mostrando, con el error:
+    /// la base no avanzó y la vuelta siguiente lo volverá a ver.
     pub fn resolved(&self, name: &str, outcome: &Outcome) {
-        let mut v = serde_json::to_value(outcome).unwrap_or_else(|_| json!({ "state": "error" }));
         let mut g = self.lock();
-        v["skipped"] = g.projects.get(name).and_then(|p| p.get("skipped").cloned()).unwrap_or_else(|| json!([]));
+        let previo = g.projects.get(name).cloned().unwrap_or_else(|| json!({}));
+        let skipped = previo.get("skipped").cloned().unwrap_or_else(|| json!([]));
+        let v = match outcome {
+            Outcome::Error { message } => {
+                let files = previo.get("files").filter(|f| f.is_array()).cloned().unwrap_or_else(|| json!([]));
+                json!({ "state": "conflict", "files": files, "message": message, "skipped": skipped })
+            }
+            _ => {
+                let mut v = serde_json::to_value(outcome).unwrap_or_else(|_| json!({ "state": "error" }));
+                v["skipped"] = skipped;
+                v
+            }
+        };
         g.projects.insert(name.to_string(), v);
     }
 

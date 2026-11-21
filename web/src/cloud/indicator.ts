@@ -11,7 +11,8 @@ export function indicatorFor(o: CloudOverview, project: string): Indicator | nul
   const pending = (o.status.pending ?? []).includes(project);
   switch (st?.state) {
     case "conflict":
-      return { state: "conflict", label: "Nube: hay conflictos con otro equipo" };
+      // Con `message`: se eligió, pero no se pudo subir; el conflicto sigue abierto.
+      return { state: "conflict", label: st.message ? `Nube: hay conflictos con otro equipo (no se pudo aplicar: ${st.message})` : "Nube: hay conflictos con otro equipo" };
     case "running":
       return { state: "busy", label: "Nube: subiendo…" };
     case "error":

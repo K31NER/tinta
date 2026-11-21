@@ -142,11 +142,7 @@ export async function renderConflicts(root: HTMLElement, project: string): Promi
       ["local", c.local ? "Usar la mía" : "Borrarlo"],
       ["remote", c.remote ? "Usar la de la nube" : "Borrarlo como en la nube"],
     ];
-    if (c.local && c.remote) {
-      const dot = c.path.lastIndexOf(".");
-      const copia = dot > c.path.lastIndexOf("/") ? `${c.path.slice(0, dot)} (otro equipo)${c.path.slice(dot)}` : `${c.path} (otro equipo)`;
-      options.push(["both", "Las dos", `Conserva la tuya y guarda la de la nube como «${copia}»`]);
-    }
+    if (c.local && c.remote) options.push(["both", "Las dos", "Conserva la tuya y guarda la de la nube como una copia con otro nombre"]);
     if (!c.local) options.reverse();
     const what = !c.local ? "Lo borraste aquí y cambió en la nube" : !c.remote ? "Cambió aquí y lo borraron en la nube" : "Cambió en los dos lados";
     return [h("section", { class: `cf-hunk${p ? " done" : ""}`, "data-key": "bin" },

@@ -34,7 +34,9 @@ function projectState(st: CloudProjectStatus | undefined, excluded: boolean): { 
     case "pulled": return { text: typeof st.files === "number" && st.files > 0 ? `Al día · ${plural(st.files, "archivo traído", "archivos traídos")} de la nube` : "Al día · traído de la nube", tone: "ok" };
     case "conflict": {
       const n = Array.isArray(st.files) ? st.files.length : 0;
-      return { text: n ? `Conflicto en ${plural(n, "archivo", "archivos")}` : "Conflicto", tone: "warn" };
+      const base = n ? `Conflicto en ${plural(n, "archivo", "archivos")}` : "Conflicto";
+      // `message`: se eligió, pero no se pudo aplicar (p. ej. al subir); el conflicto sigue.
+      return { text: st.message ? `${base} · no se pudo aplicar: ${st.message}` : base, tone: "warn" };
     }
     case "deleted_elsewhere":
       return st.moved_to_trash

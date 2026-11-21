@@ -116,6 +116,17 @@ impl Collab {
         self.rooms.lock().unwrap().keys().any(|(d, r)| d == dir && (r == rel || r.starts_with(&prefix)))
     }
 
+    /// Guarda ya en disco lo que los editores abiertos de un proyecto aún no han guardado
+    /// (sin esperar al debounce). Lo usa la nube antes de mirar o resolver conflictos, para
+    /// que lo escrito en el editor cuente y no se resuelva sobre una versión vieja.
+    pub fn save_project(&self, dir: &Path) -> std::io::Result<()> {
+        let abiertas: Vec<Arc<Room>> = self.rooms.lock().unwrap().iter().filter(|((d, _), _)| d == dir).map(|(_, r)| r.clone()).collect();
+        for r in abiertas {
+            r.save()?;
+        }
+        Ok(())
+    }
+
     /// Salas abiertas (para el vigilante de disco).
     pub fn rooms(&self) -> Vec<Arc<Room>> {
         self.rooms.lock().unwrap().values().cloned().collect()

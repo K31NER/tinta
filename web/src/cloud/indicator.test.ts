@@ -40,3 +40,9 @@ test("la_etiqueta_lleva_el_mensaje_de_error", () => {
   const i = indicatorFor(overview({ tesis: { state: "error", message: "sin red" } }), "tesis");
   assert.match(i!.label, /sin red/);
 });
+
+test("conflicto_con_error_al_aplicar_sigue_siendo_conflicto", () => {
+  const i = indicatorFor(overview({ tesis: { state: "conflict", files: ["main.tex"], message: "sin red" } }), "tesis");
+  assert.equal(i?.state, "conflict");
+  assert.match(i!.label, /sin red/);
+});

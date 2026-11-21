@@ -208,6 +208,7 @@ async fn download(State(st): State<Shared>, Path(id): Path<String>) -> ApiResult
 async fn conflicts(State(st): State<Shared>, Path(name): Path<String>) -> ApiResult<Json<Value>> {
     let dir = paths::project_dir(&st.root, &name)?;
     let _cerrojo = st.cloud.lock_project(&name).await;
+    flush_editors(&st, &dir).await?;
     let (s, t) = targets(&st)?;
     let ctx = Ctx { targets: &t, sync: s.sync, device: &s.device_id, device_name: &s.device_name };
     let (conflicts, merged) = engine::conflicts(&dir, &ctx).await?;
@@ -223,6 +224,9 @@ struct ResolveBody {
 async fn resolve(State(st): State<Shared>, Path(name): Path<String>, Json(b): Json<ResolveBody>) -> ApiResult<Json<engine::Outcome>> {
     let dir = paths::project_dir(&st.root, &name)?;
     let _cerrojo = st.cloud.lock_project(&name).await;
+    // Lo escrito en el editor y aún no guardado va a disco antes: si toca un bloque en
+    // conflicto, los conflictos ya no son los vistos (409); si no, el resultado lo conserva.
+    flush_editors(&st, &dir).await?;
     let (s, t) = targets(&st)?;
     let ctx = Ctx { targets: &t, sync: s.sync, device: &s.device_id, device_name: &s.device_name };
     match engine::resolve(&dir, &name, &ctx, &b.resolutions, &b.seen).await {
@@ -233,6 +237,15 @@ async fn resolve(State(st): State<Shared>, Path(name): Path<String>, Json(b): Js
         Err(e) if e.to_string() == engine::STALE => Err(ApiError(StatusCode::CONFLICT, e.to_string())),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Guarda lo que los editores abiertos del proyecto aún no han escrito en disco.
+async fn flush_editors(st: &Shared, dir: &std::path::Path) -> ApiResult<()> {
+    let (collab, dir) = (st.collab.clone(), dir.to_path_buf());
+    tokio::task::spawn_blocking(move || collab.save_project(&dir))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("No se pudo guardar lo abierto en el editor: {e}")))
 }
 
 /// Tipo de una imagen por sus primeros bytes (PNG, JPEG, GIF o WebP). Nada más se sirve en

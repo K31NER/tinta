@@ -475,3 +475,73 @@ async fn estado_dice_que_proyectos_esperan_para_subir() {
     let (_, v) = api(&st, "GET", "/api/nube", Value::Null).await;
     assert_eq!(v["status"]["pending"], json!(["tesis"]), "{v}");
 }
+
+/// Con sincronizar activo, `tesis` queda en conflicto en el estado; devuelve los conflictos vistos.
+async fn en_conflicto(t: &Path, st: &Shared, mem: &Arc<MemBackend>) -> (PathBuf, Value) {
+    let (dir, _) = con_conflicto(t, st, mem).await;
+    api(st, "PATCH", "/api/nube/programa", json!({ "mode": "manual", "interval_min": 15, "sync": true })).await;
+    respaldar(st, "tesis").await;
+    let (_, v) = api(st, "GET", "/api/nube/proyectos/tesis/conflictos", Value::Null).await;
+    (dir, v["conflicts"].clone())
+}
+
+#[tokio::test]
+async fn si_falla_la_subida_al_resolver_sigue_viendose_el_conflicto() {
+    let (t, st, mem) = state(vec![]);
+    let (_dir, visto) = en_conflicto(t.path(), &st, &mem).await;
+    mem.fail_next_puts(1000);
+    let resol = json!([{ "path": "main.tex", "picks": ["both"] }]);
+    let (c, out) = api(&st, "POST", "/api/nube/proyectos/tesis/conflictos", json!({ "seen": visto, "resolutions": resol })).await;
+    mem.fail_next_puts(0);
+    assert_eq!(c, StatusCode::OK, "{out}");
+    assert_eq!(out["state"], "error", "{out}");
+    let (_, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    let p = &v["status"]["projects"]["tesis"];
+    assert_eq!(p["state"], "conflict", "{v}");
+    assert!(p["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+}
+
+/// Ediciones del editor aún sin guardar (dentro del debounce) en un archivo de `tesis`.
+fn editar_sin_guardar(st: &Shared, dir: &Path, rel: &str, linea: usize, nuevo: &str) -> Arc<tinta::collab::Room> {
+    use yrs::{GetString, Text, Transact};
+    // Como la API del editor: con la carpeta canónica del proyecto.
+    let pdir = tinta::paths::project_dir(&st.root, "tesis").unwrap();
+    let room = st.collab.join(&pdir, rel, &dir.join(rel)).unwrap();
+    let doc = room.doc();
+    let mut txn = doc.transact_mut();
+    let texto = room.text.get_string(&txn);
+    let ini: u32 = texto.lines().take(linea - 1).map(|l| l.len() as u32 + 1).sum();
+    let largo = texto.lines().nth(linea - 1).unwrap().len() as u32;
+    room.text.remove_range(&mut txn, ini, largo);
+    room.text.insert(&mut txn, ini, nuevo);
+    drop(txn);
+    room
+}
+
+#[tokio::test]
+async fn resolver_no_pierde_lo_que_el_editor_no_ha_guardado() {
+    let resol = json!([{ "path": "main.tex", "picks": ["remote"] }]);
+    // Edición sin guardar en el archivo en conflicto (aunque sea fuera del bloque): se guarda
+    // antes, los conflictos ya no son los vistos y no se aplica nada.
+    let (t, st, mem) = state(vec![]);
+    let (dir, visto) = en_conflicto(t.path(), &st, &mem).await;
+    let _room = editar_sin_guardar(&st, &dir, "main.tex", 7, "siete en el editor");
+    let (c, v) = api(&st, "POST", "/api/nube/proyectos/tesis/conflictos", json!({ "seen": visto, "resolutions": resol })).await;
+    assert_eq!(c, StatusCode::CONFLICT, "{v}");
+    let disco = std::fs::read_to_string(dir.join("main.tex")).unwrap();
+    assert!(disco.contains("siete en el editor") && disco.contains("DOS en cel"), "{disco}");
+
+    // Edición sin guardar en otro archivo: se resuelve y el resultado la conserva.
+    let (t, st, mem) = state(vec![]);
+    let (dir, visto) = en_conflicto(t.path(), &st, &mem).await;
+    std::fs::write(dir.join("notas.tex"), "uno
+dos
+").unwrap();
+    let _room = editar_sin_guardar(&st, &dir, "notas.tex", 2, "dos en el editor");
+    let (c, out) = api(&st, "POST", "/api/nube/proyectos/tesis/conflictos", json!({ "seen": visto, "resolutions": resol })).await;
+    assert_eq!(c, StatusCode::OK, "{out}");
+    assert!(std::fs::read_to_string(dir.join("main.tex")).unwrap().contains("DOS en pc"));
+    assert_eq!(std::fs::read_to_string(dir.join("notas.tex")).unwrap(), "uno
+dos en el editor
+");
+}
