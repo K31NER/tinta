@@ -102,9 +102,10 @@ async fn primer_respaldo_sube_objetos_y_un_commit() {
     pc.escribir(".tinta/build/main.pdf", "pdf");
     assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 2 });
     let keys = b.keys();
-    assert_eq!(objetos(&b), 2);
+    // Dos archivos y el PDF compilado (que va aparte, en `pdf`).
+    assert_eq!(objetos(&b), 3);
     assert_eq!(commits(&b, &pc.pid()).await.len(), 1);
-    assert_eq!(keys.len(), 3, "{keys:?}");
+    assert_eq!(keys.len(), 4, "{keys:?}");
     assert!(keys.iter().all(|k| !k.contains(".tinta")));
     assert!(format::load_state(&pc.dir()).unwrap().bases.contains_key("principal"));
 }
@@ -708,4 +709,168 @@ async fn descargar_con_nombre_ocupado_usa_otro_y_no_toca_el_existente() {
     b.fail_reads(true);
     assert!(download(&cel.root, &pc.pid(), &cel.ctx(&t)).await.is_err());
     assert!(cel.root.join("tesis (2)/main.tex").exists() && cel.dir().join("notas.txt").exists());
+}
+
+/// Huella del commit más reciente (la única cabeza) del proyecto.
+async fn cabeza(b: &MemBackend, pid: &str) -> Commit {
+    let cs = commits(b, pid).await;
+    let hs = format::heads(&cs);
+    assert_eq!(hs.len(), 1, "una sola cabeza");
+    hs[0].clone()
+}
+
+const PDF: &str = ".tinta/build/main.pdf";
+
+#[tokio::test]
+async fn el_pdf_compilado_se_sube_con_el_commit() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir(PDF, "%PDF uno");
+    assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 1 });
+    let c = cabeza(&b, &pc.pid()).await;
+    let pdf = c.pdf.expect("el commit lleva el PDF");
+    assert_eq!(pdf.path, "main.pdf");
+    assert_eq!(pdf.sha256, sha256_hex(b"%PDF uno"));
+    assert_eq!(pdf.size, 8);
+    assert!(b.keys().contains(&format::object_key(&pdf.sha256)));
+    assert!(!c.files.contains_key("main.pdf") && c.files.len() == 1, "el PDF no es un archivo del proyecto");
+    assert!(!format::load_state(&pc.dir()).unwrap().base_files.keys().any(|k| k.ends_with(".pdf")));
+}
+
+#[tokio::test]
+async fn un_pdf_nuevo_sin_cambios_en_fuentes_crea_commit() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir(PDF, "%PDF uno");
+    pc.sync(&t).await;
+    pc.escribir(PDF, "%PDF dos");
+    assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 0 });
+    let pid = pc.pid();
+    assert_eq!(commits(&b, &pid).await.len(), 2);
+    assert_eq!(cabeza(&b, &pid).await.pdf.unwrap().sha256, sha256_hex(b"%PDF dos"));
+    // Sin más cambios no se crean más commits.
+    assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+    assert_eq!(commits(&b, &pid).await.len(), 2);
+    // Sin sincronizar (padre = la base del destino), igual.
+    pc.escribir(PDF, "%PDF tres");
+    let r = sync_project(&pc.dir(), "tesis", &pc.sin_sync(&t)).await;
+    assert_eq!(r.outcome, Outcome::Uploaded { files: 0 });
+    assert_eq!(cabeza(&b, &pid).await.pdf.unwrap().sha256, sha256_hex(b"%PDF tres"));
+    let r = sync_project(&pc.dir(), "tesis", &pc.sin_sync(&t)).await;
+    assert_eq!(r.outcome, Outcome::UpToDate);
+    assert_eq!(commits(&b, &pid).await.len(), 3);
+}
+
+#[tokio::test]
+async fn el_pdf_no_se_escribe_al_traer() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir(PDF, "%PDF uno");
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    assert!(!cel.dir().join(PDF).exists());
+    // Un commit solo de PDF no es nada que traer.
+    pc.escribir(PDF, "%PDF dos");
+    pc.sync(&t).await;
+    assert_eq!(cel.sync(&t).await, Outcome::UpToDate);
+    assert!(!cel.dir().join(PDF).exists());
+    assert!(!cel.dir().join("main.pdf").exists());
+}
+
+#[tokio::test]
+async fn el_pdf_no_cuenta_como_cambio_sin_subir() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let (pc, cel) = pc_y_cel(&b).await;
+    cel.escribir(PDF, "%PDF del celular");
+    mark_deleted(&pc.dir(), &pc.ctx(&t)).await.unwrap();
+    assert_eq!(
+        cel.sync(&t).await,
+        Outcome::DeletedElsewhere { moved_to_trash: true, by: "PC".into() }
+    );
+    assert!(!cel.dir().exists());
+}
+
+#[tokio::test]
+async fn pdfs_distintos_en_dos_equipos_no_crean_commits_en_bucle() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir(PDF, "%PDF del pc");
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    // El celular compila y obtiene otro PDF (p. ej. otra fecha dentro del archivo).
+    cel.escribir(PDF, "%PDF del celular");
+    assert_eq!(cel.sync(&t).await, Outcome::Uploaded { files: 0 });
+    let pid = pc.pid();
+    let n = commits(&b, &pid).await.len();
+    for _ in 0..2 {
+        assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
+        assert_eq!(cel.sync(&t).await, Outcome::UpToDate);
+    }
+    assert_eq!(commits(&b, &pid).await.len(), n);
+    assert_eq!(cabeza(&b, &pid).await.pdf.unwrap().sha256, sha256_hex(b"%PDF del celular"));
+    // Si el PC vuelve a compilar, su PDF nuevo sí sube.
+    pc.escribir(PDF, "%PDF del pc, otra vez");
+    assert_eq!(pc.sync(&t).await, Outcome::Uploaded { files: 0 });
+    assert_eq!(cabeza(&b, &pid).await.pdf.unwrap().sha256, sha256_hex(b"%PDF del pc, otra vez"));
+}
+
+#[tokio::test]
+async fn sin_pdf_local_se_conserva_el_de_la_nube() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    pc.escribir("main.tex", DIEZ);
+    pc.escribir(PDF, "%PDF uno");
+    pc.sync(&t).await;
+    let cel = Equipo::new("cel", "Celular");
+    cel.bajar(&t, &pc).await;
+    cel.escribir("main.tex", cambiar_linea(DIEZ, 1, "UNO"));
+    assert_eq!(cel.sync(&t).await, Outcome::Uploaded { files: 1 });
+    let pid = pc.pid();
+    assert_eq!(cabeza(&b, &pid).await.pdf.unwrap().sha256, sha256_hex(b"%PDF uno"));
+    // Unión de dos cabezas sin PDF local: lleva el de la cabeza más reciente.
+    pc.escribir(PDF, "%PDF dos");
+    sync_project(&pc.dir(), "tesis", &pc.sin_sync(&t)).await;
+    cel.escribir("main.tex", cambiar_linea(DIEZ, 1, "UNO otra vez"));
+    sync_project(&cel.dir(), "tesis", &cel.sin_sync(&t)).await;
+    let cs = commits(&b, &pid).await;
+    let hs = format::heads(&cs);
+    assert_eq!(hs.len(), 2);
+    // `heads` ordena por hora: la última es la más reciente.
+    let reciente = hs[1].pdf.clone().unwrap().sha256;
+    let otro = Equipo::new("tab", "Tableta");
+    otro.bajar(&t, &pc).await;
+    let c = cabeza(&b, &pid).await;
+    assert_eq!(c.parents.len(), 2);
+    assert_eq!(c.pdf.unwrap().sha256, reciente);
+    assert!(!otro.dir().join(PDF).exists());
+}
+
+#[tokio::test]
+async fn limpieza_trata_el_pdf_como_un_objeto_mas() {
+    let b = MemBackend::new();
+    let t = destino(&b);
+    let pc = Equipo::new("pc", "PC");
+    for i in 0..=24 {
+        pc.escribir("main.tex", format!("v{i}\n"));
+        pc.escribir(PDF, format!("%PDF v{i}"));
+        pc.sync(&t).await;
+    }
+    let pid = pc.pid();
+    tinta::cloud::engine::gc(&pid, &t[0], &[]).await.unwrap();
+    let hay = |s: &str| b.keys().contains(&format::object_key(&sha256_hex(s.as_bytes())));
+    assert!(hay("%PDF v24") && hay("%PDF v5"), "los PDF de los commits conservados se quedan");
+    assert!(!hay("%PDF v0") && !hay("%PDF v4"), "los de los commits borrados se van");
+    assert_eq!(pc.sync(&t).await, Outcome::UpToDate);
 }

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::backend::Backend;
 use super::fold::{self, Entry, Remote, Src, Work};
-use super::format::{self, Commit, Deleted, FileRef, LocalState, PREFIX};
+use super::format::{self, Commit, Deleted, FileRef, LocalState, PdfRef, PREFIX};
 use super::merge::{self, Chunk, Pick};
 use super::util::sha256_hex;
 use crate::paths;
@@ -172,6 +172,24 @@ fn base_commit<'s>(state: &'s LocalState, ctx: &Ctx<'_>) -> Option<&'s str> {
 
 type Snapshot = ((Work, BTreeMap<String, FileRef>), Vec<String>);
 
+/// PDF compilado del proyecto, leído una sola vez (puede ser grande).
+struct LocalPdf {
+    r: PdfRef,
+    data: Arc<Vec<u8>>,
+}
+
+/// `compile::build_dir(proyecto)/<principal sin .tex>.pdf`, si existe.
+fn local_pdf(dir: &Path) -> Option<LocalPdf> {
+    let main = crate::projects::main_file(dir)?;
+    let path = format!("{}.pdf", main.trim_end_matches(".tex"));
+    if !format::pdf_name_ok(&path) {
+        return None;
+    }
+    let data = std::fs::read(crate::compile::build_dir(dir).join(&path)).ok()?;
+    let r = PdfRef { path, sha256: sha256_hex(&data), size: data.len() as u64 };
+    Some(LocalPdf { r, data: Arc::new(data) })
+}
+
 fn snapshot(dir: &Path) -> Result<Snapshot> {
     let s = format::scan(dir)?;
     let l0: BTreeMap<String, FileRef> = s.files.iter().map(|(p, (r, _))| (p.clone(), r.clone())).collect();
@@ -191,6 +209,10 @@ async fn run(
     let mut state = format::load_state(&dir)?;
     let ((local, l0), skipped) = snapshot(&dir)?;
     rep.skipped = skipped;
+    // El PDF solo sustituye al de la nube si se compiló de nuevo desde la última sincronización;
+    // si no (o no hay), el commit nuevo lleva el de su padre.
+    let pdf = local_pdf(&dir);
+    let pdf_nuevo = pdf.as_ref().map(|p| &p.r).filter(|r| state.last_pdf.as_ref() != Some(&r.sha256));
     let pid = state.project_id.clone();
     let mut remote = Remote::new(primary.backend.as_ref());
 
@@ -269,11 +291,11 @@ async fn run(
             continue;
         }
         let plan = if i == 0 && unir {
-            Ok(plan_from_heads(&commits, &folded.merged, &files))
+            Ok(plan_from_heads(&commits, &folded.merged, &files, pdf_nuevo))
         } else if i == 0 {
-            plan_from_base(t, &pid, state.bases.get(&t.id), &files).await
+            plan_from_base(t, &pid, state.bases.get(&t.id), &files, pdf_nuevo).await
         } else {
-            secondary_plan(t, &pid, state.bases.get(&t.id), &files).await
+            secondary_plan(t, &pid, state.bases.get(&t.id), &files, pdf_nuevo).await
         };
         let r = match plan {
             Ok(Plan::Nothing) => Ok(None),
@@ -281,9 +303,9 @@ async fn run(
                 state.bases.insert(t.id.clone(), id);
                 Ok(None)
             }
-            Ok(Plan::Upload { parents, parent_time, prev }) => {
+            Ok(Plan::Upload { parents, parent_time, prev, pdf: con_pdf }) => {
                 let nuevo = NewCommit { project: &pid, name, device: &device, device_name: ctx.device_name, parents, parent_time };
-                let c = upload(t, &dir, nuevo, &files).await;
+                let c = upload(t, &dir, nuevo, &files, con_pdf, pdf.as_ref()).await;
                 c.map(|id| {
                     state.bases.insert(t.id.clone(), id);
                     Some(diff_count(&files, &prev))
@@ -327,6 +349,9 @@ async fn run(
         }
         format::prune_base_texts(&dir, &files.values().map(|r| r.sha256.clone()).collect());
         state.base_files = files.clone();
+    }
+    if primary_advanced {
+        state.last_pdf = pdf.as_ref().map(|p| p.r.sha256.clone());
     }
     state.conflict = !quedan.is_empty();
     format::save_state(&dir, &state)?;
@@ -432,15 +457,19 @@ enum Plan {
     Nothing,
     /// La única cabeza ya es este estado: se toma como base sin subir nada.
     Adopt(String),
-    /// `prev`: archivos del primer padre (para contar cambios).
-    Upload { parents: Vec<String>, parent_time: u64, prev: BTreeMap<String, FileRef> },
+    /// `prev`: archivos del primer padre (para contar cambios). `pdf`: el que lleva el commit.
+    Upload { parents: Vec<String>, parent_time: u64, prev: BTreeMap<String, FileRef>, pdf: Option<PdfRef> },
 }
 
-/// Principal sincronizado: los padres son las cabezas unidas.
-fn plan_from_heads(commits: &[Commit], merged: &[String], files: &BTreeMap<String, FileRef>) -> Plan {
+/// Principal sincronizado: los padres son las cabezas unidas. El PDF es el recién compilado
+/// (`pdf_nuevo`) o, si no hay, el de la cabeza más reciente que lleve uno.
+fn plan_from_heads(commits: &[Commit], merged: &[String], files: &BTreeMap<String, FileRef>, pdf_nuevo: Option<&PdfRef>) -> Plan {
     let padres: Vec<&Commit> = merged.iter().filter_map(|id| commits.iter().find(|c| &c.id == id)).collect();
+    // `merged` va en orden de hora: la última cabeza es la más reciente.
+    let pdf = pdf_nuevo.or_else(|| padres.iter().rev().find_map(|c| c.pdf.as_ref())).cloned();
     if let [h] = padres[..]
         && &h.files == files
+        && h.pdf == pdf
     {
         return Plan::Adopt(h.id.clone());
     }
@@ -448,19 +477,33 @@ fn plan_from_heads(commits: &[Commit], merged: &[String], files: &BTreeMap<Strin
         parents: padres.iter().map(|c| c.id.clone()).collect(),
         parent_time: padres.iter().map(|c| c.time).max().unwrap_or(0),
         prev: padres.first().map(|c| c.files.clone()).unwrap_or_default(),
+        pdf,
     }
 }
 
 /// Destino secundario: como `plan_from_base`, pero antes mira su propia marca de borrado.
-async fn secondary_plan(t: &Target, project: &str, base: Option<&String>, files: &BTreeMap<String, FileRef>) -> Result<Plan> {
+async fn secondary_plan(
+    t: &Target,
+    project: &str,
+    base: Option<&String>,
+    files: &BTreeMap<String, FileRef>,
+    pdf_nuevo: Option<&PdfRef>,
+) -> Result<Plan> {
     if t.backend.get(&format::deleted_key(project)).await?.is_some() {
         bail!("El proyecto está marcado como borrado en este destino; no se sube");
     }
-    plan_from_base(t, project, base, files).await
+    plan_from_base(t, project, base, files, pdf_nuevo).await
 }
 
-/// Sin sincronizar (o destino secundario): el padre es la base de ese destino.
-async fn plan_from_base(t: &Target, project: &str, base: Option<&String>, files: &BTreeMap<String, FileRef>) -> Result<Plan> {
+/// Sin sincronizar (o destino secundario): el padre es la base de ese destino, y el PDF, el
+/// recién compilado o el de esa base.
+async fn plan_from_base(
+    t: &Target,
+    project: &str,
+    base: Option<&String>,
+    files: &BTreeMap<String, FileRef>,
+    pdf_nuevo: Option<&PdfRef>,
+) -> Result<Plan> {
     let anterior = match base {
         None => None,
         Some(id) => match t.backend.get(&format::commit_key(project, id)).await? {
@@ -474,13 +517,15 @@ async fn plan_from_base(t: &Target, project: &str, base: Option<&String>, files:
         },
     };
     Ok(match anterior {
-        Some(c) if &c.files == files => Plan::Nothing,
-        Some(c) => Plan::Upload {
-            parents: vec![c.id],
-            parent_time: c.time,
-            prev: c.files,
-        },
-        None => Plan::Upload { parents: Vec::new(), parent_time: 0, prev: BTreeMap::new() },
+        Some(c) => {
+            let pdf = pdf_nuevo.cloned().or_else(|| c.pdf.clone());
+            if &c.files == files && pdf == c.pdf {
+                Plan::Nothing
+            } else {
+                Plan::Upload { parents: vec![c.id], parent_time: c.time, prev: c.files, pdf }
+            }
+        }
+        None => Plan::Upload { parents: Vec::new(), parent_time: 0, prev: BTreeMap::new(), pdf: pdf_nuevo.cloned() },
     })
 }
 
@@ -495,8 +540,16 @@ struct NewCommit<'a> {
 
 /// Sube los objetos que falten y después el commit. Devuelve el id del commit. Comprueba
 /// todos los objetos que referencia el commit (no da por hecho que estén los del padre): si
-/// alguno desapareció de la nube, se vuelve a subir.
-async fn upload(t: &Target, dir: &Path, c: NewCommit<'_>, files: &BTreeMap<String, FileRef>) -> Result<String> {
+/// alguno desapareció de la nube, se vuelve a subir. El PDF sale de `local` (leído una sola
+/// vez); si es el heredado del padre y falta en el destino, el commit se sube sin PDF.
+async fn upload(
+    t: &Target,
+    dir: &Path,
+    c: NewCommit<'_>,
+    files: &BTreeMap<String, FileRef>,
+    pdf: Option<PdfRef>,
+    local: Option<&LocalPdf>,
+) -> Result<String> {
     let b = t.backend.as_ref();
     let mut subidos = HashSet::new();
     for (p, r) in files {
@@ -513,6 +566,20 @@ async fn upload(t: &Target, dir: &Path, c: NewCommit<'_>, files: &BTreeMap<Strin
         }
         b.put(&key, data).await?;
     }
+    let pdf = match pdf {
+        Some(p) if b.exists(&format::object_key(&p.sha256)).await? => Some(p),
+        Some(p) => match local.filter(|l| l.r.sha256 == p.sha256) {
+            Some(l) => {
+                b.put(&format::object_key(&p.sha256), l.data.as_ref().clone()).await?;
+                Some(p)
+            }
+            None => {
+                tracing::warn!("Respaldo en la nube: falta en el destino «{}» el PDF heredado; el commit va sin PDF", t.id);
+                None
+            }
+        },
+        None => None,
+    };
     // Siempre posterior a sus padres (aunque el reloj vaya atrasado) y nunca sobre otro commit.
     let mut time = now().max(c.parent_time + 1);
     let (id, key) = loop {
@@ -531,6 +598,7 @@ async fn upload(t: &Target, dir: &Path, c: NewCommit<'_>, files: &BTreeMap<Strin
         device_name: c.device_name.to_string(),
         time,
         files: files.clone(),
+        pdf,
     };
     format::validate_commit(&commit)?;
     b.put(&key, serde_json::to_vec(&commit)?).await?;
@@ -647,7 +715,7 @@ pub async fn mark_deleted(dir: &Path, ctx: &Ctx<'_>) -> Result<()> {
 
 /// Limpieza de un proyecto en un destino: borra los commits que no se conservan (ver
 /// `format::to_keep`; `protected` = bases registradas de los destinos) y, de los objetos que
-/// referenciaban, los que ya no usa ningún commit conservado ni de otro proyecto. Nunca borra
+/// referenciaban (archivos y PDF), los que ya no usa ningún commit conservado ni de otro proyecto. Nunca borra
 /// un objeto que no referenciaba un commit borrado (p. ej. de una subida en curso); los
 /// huérfanos de subidas fallidas se quedan. Si algo no se puede leer, no borra nada.
 ///
@@ -667,7 +735,7 @@ pub async fn gc(project_id: &str, target: &Target, protected: &[String]) -> Resu
     let keep = format::to_keep(&mios, 20, protected);
     let (conservados, borrados): (Vec<&Commit>, Vec<&Commit>) = mios.iter().partition(|c| keep.contains(&c.id));
     let shas = |cs: &mut dyn Iterator<Item = &Commit>| -> HashSet<String> {
-        cs.flat_map(|c| c.files.values().map(|r| r.sha256.clone())).collect()
+        cs.flat_map(|c| c.files.values().map(|r| r.sha256.clone()).chain(c.pdf.iter().map(|p| p.sha256.clone()))).collect()
     };
     let usados = shas(&mut conservados.iter().copied().chain(por_proyecto.values().flatten()));
     let candidatos = shas(&mut borrados.iter().copied());

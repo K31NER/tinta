@@ -28,6 +28,19 @@ pub struct Commit {
     /// Segundos UNIX.
     pub time: u64,
     pub files: BTreeMap<String, FileRef>,
+    /// Último PDF compilado (para verlo sin compilar). No es un archivo del proyecto: no se
+    /// escribe al traer cambios ni cuenta para conflictos. Los commits antiguos no lo llevan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<PdfRef>,
+}
+
+/// PDF compilado que lleva un commit: `path` es solo el nombre (`<principal>.pdf`) y el
+/// contenido es el objeto `tinta/objetos/<sha256>`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct PdfRef {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -85,7 +98,20 @@ pub fn validate_commit(c: &Commit) -> Result<()> {
             bail!("El commit contiene una huella no válida para «{ruta}»");
         }
     }
+    if let Some(p) = &c.pdf {
+        if !pdf_name_ok(&p.path) {
+            bail!("El commit lleva un PDF con un nombre no válido: «{}»", p.path);
+        }
+        if !is_sha(&p.sha256) {
+            bail!("El commit lleva un PDF con una huella no válida");
+        }
+    }
     Ok(())
+}
+
+/// Nombre admitido para el PDF de un commit: un solo componente, no oculto, que acaba en `.pdf`.
+pub fn pdf_name_ok(name: &str) -> bool {
+    name.ends_with(".pdf") && !name.starts_with('.') && !name.contains('/') && validate_rel_path(name).is_ok()
 }
 
 /// Commits que ningún otro commit del conjunto tiene como padre, ordenados por `time` (y `id`).
@@ -179,6 +205,11 @@ pub struct LocalState {
     pub conflict: bool,
     #[serde(default)]
     pub unsynced_after_delete: bool,
+    /// Huella del PDF compilado local en la última sincronización con el principal. Solo un
+    /// PDF local distinto de este (recién compilado) sustituye al que ya lleva la nube; así dos
+    /// equipos con PDF distintos no se los pisan en cada sincronización.
+    #[serde(default)]
+    pub last_pdf: Option<String>,
 }
 
 fn state_path(project: &Path) -> PathBuf {
@@ -304,6 +335,7 @@ mod tests {
             device_name: "D".into(),
             time,
             files: BTreeMap::new(),
+            pdf: None,
         }
     }
 
@@ -370,6 +402,40 @@ mod tests {
         assert!(con("cap/intro.tex", &sha).is_ok());
         assert!(con("cap/intro.tex", "abc").is_err());
         assert!(con("cap/intro.tex", &"G".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn commit_sin_pdf_sigue_siendo_valido() {
+        let sha = "a".repeat(64);
+        let viejo = format!(
+            r#"{{"id":"0000000001-pc-abcdef01","parents":[],"name":"tesis","device":"pc","device_name":"PC","time":1,"files":{{"main.tex":{{"sha256":"{sha}","size":3}}}}}}"#
+        );
+        let c: Commit = serde_json::from_str(&viejo).unwrap();
+        assert!(c.pdf.is_none());
+        assert!(validate_commit(&c).is_ok());
+        // Sin PDF no se escribe el campo: los clientes antiguos leen igual el commit.
+        assert!(!serde_json::to_string(&c).unwrap().contains("pdf"));
+        let mut con = c.clone();
+        con.pdf = Some(PdfRef { path: "main.pdf".into(), sha256: sha.clone(), size: 9 });
+        let ida_y_vuelta: Commit = serde_json::from_str(&serde_json::to_string(&con).unwrap()).unwrap();
+        assert_eq!(ida_y_vuelta.pdf, con.pdf);
+        assert!(validate_commit(&ida_y_vuelta).is_ok());
+    }
+
+    #[test]
+    fn validate_commit_rechaza_pdf_con_ruta() {
+        let sha = "a".repeat(64);
+        let con = |path: &str, sha: &str| {
+            let mut c = commit("x", &[], 1);
+            c.pdf = Some(PdfRef { path: path.into(), sha256: sha.into(), size: 1 });
+            validate_commit(&c)
+        };
+        for p in ["../x.pdf", "a/b.pdf", "x.txt", ".x.pdf", "a\\b.pdf", "C:x.pdf", "", ".pdf"] {
+            assert!(con(p, &sha).is_err(), "{p:?}");
+        }
+        assert!(con("main.pdf", &sha).is_ok());
+        assert!(con("Tesis final.pdf", &sha).is_ok());
+        assert!(con("main.pdf", "abc").is_err());
     }
 
     #[test]
