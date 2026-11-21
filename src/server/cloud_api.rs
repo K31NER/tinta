@@ -6,7 +6,8 @@
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -32,6 +33,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/nube/remotos", get(remotes))
         .route("/api/nube/remotos/{id}/descargar", post(download))
         .route("/api/nube/proyectos/{name}/conflictos", get(conflicts).post(resolve))
+        .route("/api/nube/proyectos/{name}/objeto/{sha}", get(conflict_object))
         .route("/api/nube/proyectos/{name}/volver-a-respaldar", post(back_up_again))
         // La página de la nube (la app web decide qué mostrar).
         .route("/nube", get(super::assets::index))
@@ -224,10 +226,53 @@ async fn resolve(State(st): State<Shared>, Path(name): Path<String>, Json(b): Js
     let (s, t) = targets(&st)?;
     let ctx = Ctx { targets: &t, sync: s.sync, device: &s.device_id, device_name: &s.device_name };
     match engine::resolve(&dir, &name, &ctx, &b.resolutions, &b.seen).await {
-        Ok(o) => Ok(Json(o)),
+        Ok(o) => {
+            st.cloud.resolved(&name, &o);
+            Ok(Json(o))
+        }
         Err(e) if e.to_string() == engine::STALE => Err(ApiError(StatusCode::CONFLICT, e.to_string())),
         Err(e) => Err(e.into()),
     }
+}
+
+/// Tipo de una imagen por sus primeros bytes (PNG, JPEG, GIF o WebP). Nada más se sirve en
+/// línea: ni HTML ni SVG, que el navegador podría interpretar.
+fn image_type(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("image/png")
+    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Versión de la nube de un archivo binario en conflicto (vista previa). Solo objetos que son
+/// la versión remota de un conflicto actual del proyecto.
+async fn conflict_object(State(st): State<Shared>, Path((name, sha)): Path<(String, String)>) -> ApiResult<Response> {
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "huella de objeto no válida".into()));
+    }
+    let dir = paths::project_dir(&st.root, &name)?;
+    let _cerrojo = st.cloud.lock_project(&name).await;
+    let (s, t) = targets(&st)?;
+    let ctx = Ctx { targets: &t, sync: s.sync, device: &s.device_id, device_name: &s.device_name };
+    let Some(data) = engine::conflict_object(&dir, &ctx, &sha).await? else {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Ese archivo no está entre los conflictos de este proyecto".into()));
+    };
+    let no_store = (header::CACHE_CONTROL, "no-store");
+    Ok(match image_type(&data) {
+        Some(tipo) => ([(header::CONTENT_TYPE, tipo), no_store], data).into_response(),
+        None => (
+            [(header::CONTENT_TYPE, "application/octet-stream"), (header::CONTENT_DISPOSITION, "attachment"), no_store],
+            data,
+        )
+            .into_response(),
+    })
 }
 
 /// Id de nube del proyecto si ya tiene estado guardado (si nunca se respaldó, `None`).

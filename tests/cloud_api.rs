@@ -275,6 +275,11 @@ async fn con_conflicto(t: &Path, st: &Shared, mem: &Arc<MemBackend>) -> (PathBuf
 async fn conflictos_ida_y_vuelta() {
     let (t, st, mem) = state(vec![]);
     let (dir, _) = con_conflicto(t.path(), &st, &mem).await;
+    // Con sincronizar activo, la vuelta siguiente lo marca en conflicto.
+    api(&st, "PATCH", "/api/nube/programa", json!({ "mode": "manual", "interval_min": 15, "sync": true })).await;
+    respaldar(&st, "tesis").await;
+    let (_, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert_eq!(v["status"]["projects"]["tesis"]["state"], "conflict", "{v}");
     let (c, v) = api(&st, "GET", "/api/nube/proyectos/tesis/conflictos", Value::Null).await;
     assert_eq!(c, StatusCode::OK, "{v}");
     assert_eq!(v["conflicts"].as_array().unwrap().len(), 1);
@@ -298,6 +303,10 @@ async fn conflictos_ida_y_vuelta() {
     assert!(!format::load_state(&dir).unwrap().conflict);
     let (_, v) = api(&st, "GET", "/api/nube/proyectos/tesis/conflictos", Value::Null).await;
     assert_eq!(v["conflicts"].as_array().unwrap().len(), 0);
+    // El estado que ve la interfaz (icono del editor, sección Nube) deja de decir «conflicto».
+    let (_, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert_eq!(v["status"]["projects"]["tesis"]["state"], out["state"], "{v}");
+    assert_ne!(v["status"]["projects"]["tesis"]["state"], "conflict");
 }
 
 #[tokio::test]
@@ -370,4 +379,99 @@ async fn get_lista_los_proyectos_con_respaldo() {
     assert_eq!(c, StatusCode::OK);
     // Con estado de nube guardado (para ofrecer «Borrarlo también de la nube»).
     assert_eq!(v["backed_up"], json!([{ "name": "tesis", "id": pid }]), "{v}");
+}
+
+/// Respuesta sin interpretar (para mirar cabeceras y bytes).
+async fn crudo(st: &Shared, uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let req = Request::builder().method("GET").uri(uri).header("host", H).body(Body::empty()).unwrap();
+    let r = server::local_router(st.clone()).oneshot(req).await.unwrap();
+    let (code, headers) = (r.status(), r.headers().clone());
+    let bytes = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+    (code, headers, bytes.to_vec())
+}
+
+const PNG_AQUI: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\raqui";
+const PNG_PC: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rpc";
+
+/// Deja `tesis` con conflictos binarios: `figura.png` (imagen) y `datos.bin` (no imagen),
+/// distintos aquí y en «pc».
+async fn con_conflicto_binario(t: &Path, st: &Shared, mem: &Arc<MemBackend>) -> PathBuf {
+    let dir = proyecto(st, "tesis");
+    std::fs::write(dir.join("figura.png"), b"\x89PNG\r\n\x1a\n\0base").unwrap();
+    std::fs::write(dir.join("datos.bin"), b"\0base").unwrap();
+    respaldar(st, "tesis").await;
+    let pid = format::load_state(&dir).unwrap().project_id;
+    let targets = [Target { id: "d1".into(), backend: mem.clone() as Arc<dyn Backend> }];
+    let pc = t.join("pc");
+    std::fs::create_dir_all(&pc).unwrap();
+    let nombre = download(&pc, &pid, &ctx_de(&targets, "pc")).await.unwrap();
+    let pcdir = pc.join(nombre);
+    std::fs::write(pcdir.join("figura.png"), PNG_PC).unwrap();
+    std::fs::write(pcdir.join("datos.bin"), b"\0<html><script>pc</script>").unwrap();
+    let rep = sync_project(&pcdir, "tesis", &ctx_de(&targets, "pc")).await;
+    assert!(matches!(rep.outcome, Outcome::Uploaded { .. }), "{rep:?}");
+    std::fs::write(dir.join("figura.png"), PNG_AQUI).unwrap();
+    std::fs::write(dir.join("datos.bin"), b"\0aqui").unwrap();
+    respaldar(st, "tesis").await;
+    dir
+}
+
+#[tokio::test]
+async fn objeto_de_un_conflicto_se_sirve_con_tipo_seguro() {
+    let (t, st, mem) = state(vec![]);
+    con_conflicto_binario(t.path(), &st, &mem).await;
+    let (c, v) = api(&st, "GET", "/api/nube/proyectos/tesis/conflictos", Value::Null).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let remota = |p: &str| {
+        let c = v["conflicts"].as_array().unwrap().iter().find(|c| c["path"] == p).unwrap_or_else(|| panic!("{v}"));
+        assert_eq!(c["kind"], "binary");
+        c["remote"]["sha256"].as_str().unwrap().to_string()
+    };
+    let (png, bin) = (remota("figura.png"), remota("datos.bin"));
+
+    // Imagen: tipo por los primeros bytes, en línea.
+    let (c, hs, body) = crudo(&st, &format!("/api/nube/proyectos/tesis/objeto/{png}")).await;
+    assert_eq!(c, StatusCode::OK);
+    assert_eq!(hs["content-type"], "image/png");
+    assert!(hs.get("content-disposition").is_none());
+    assert_eq!(body, PNG_PC);
+
+    // Lo demás nunca se sirve como algo que el navegador interprete.
+    let (c, hs, body) = crudo(&st, &format!("/api/nube/proyectos/tesis/objeto/{bin}")).await;
+    assert_eq!(c, StatusCode::OK);
+    assert_eq!(hs["content-type"], "application/octet-stream");
+    assert_eq!(hs["content-disposition"], "attachment");
+    assert_eq!(body, b"\0<html><script>pc</script>");
+
+    // Solo objetos de los conflictos actuales, y huellas bien formadas.
+    let local = tinta::cloud::util::sha256_hex(PNG_AQUI);
+    let (c, _, _) = crudo(&st, &format!("/api/nube/proyectos/tesis/objeto/{local}")).await;
+    assert_eq!(c, StatusCode::NOT_FOUND);
+    let (c, _, _) = crudo(&st, &format!("/api/nube/proyectos/tesis/objeto/{}", "0".repeat(64))).await;
+    assert_eq!(c, StatusCode::NOT_FOUND);
+    for malo in ["abc", &png.to_uppercase(), &format!("{png}0"), "..%2F..%2Fnube.json"] {
+        let (c, _, _) = crudo(&st, &format!("/api/nube/proyectos/tesis/objeto/{malo}")).await;
+        assert_eq!(c, StatusCode::BAD_REQUEST, "{malo}");
+    }
+    let (c, _, _) = crudo(&st, &format!("/api/nube/proyectos/noexiste/objeto/{png}")).await;
+    assert!(c.is_client_error());
+
+    // Ni por el túnel.
+    st.set_public_host(Some("prueba.trycloudflare.com".into()));
+    let r = server::remote_router(st.clone())
+        .oneshot(Request::builder().uri(format!("/api/nube/proyectos/tesis/objeto/{png}")).header("host", "prueba.trycloudflare.com").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_ne!(r.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn estado_dice_que_proyectos_esperan_para_subir() {
+    let (_t, st, _mem) = state(vec![]);
+    let dir = proyecto(&st, "tesis");
+    let (_, v) = api(&st, "PATCH", "/api/nube/programa", json!({ "mode": "save", "interval_min": 15, "sync": false })).await;
+    assert!(v["settings"].is_object(), "{v}");
+    st.cloud.saved(&dir);
+    let (_, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert_eq!(v["status"]["pending"], json!(["tesis"]), "{v}");
 }

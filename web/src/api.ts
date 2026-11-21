@@ -1,4 +1,5 @@
 // Cliente de la API del servidor.
+import type { FileConflict, Resolution } from "./cloud/picks.ts";
 
 export interface ProjectInfo { name: string; modified: number }
 export interface FileEntry { path: string; size: number }
@@ -382,7 +383,8 @@ export interface CloudOverview {
   settings: CloudSettings;
   /** nube.json dañado (o null). */
   error: string | null;
-  status: { health: string | null; destinations: CloudDestStatus[]; projects: Record<string, CloudProjectStatus> };
+  /** `pending`: proyectos guardados que esperan la pausa del modo «al guardar» para subir. */
+  status: { health: string | null; destinations: CloudDestStatus[]; projects: Record<string, CloudProjectStatus>; pending?: string[] };
   /** Proyectos de aquí con respaldo, con su id en la nube. */
   backed_up: { name: string; id: string }[];
 }
@@ -441,4 +443,21 @@ export async function downloadRemoteProject(id: string): Promise<string> {
 /** Tras un borrado en otro equipo: vuelve a respaldar el proyecto con un id nuevo. */
 export async function backUpAgain(name: string): Promise<void> {
   await check(await fetch(`${nube}/proyectos/${encodeURIComponent(name)}/volver-a-respaldar`, json("POST")));
+}
+
+/** Conflictos actuales de un proyecto y cuántos archivos se unen solos. */
+export async function getConflicts(name: string): Promise<{ conflicts: FileConflict[]; merged: number }> {
+  return (await check(await fetch(`${nube}/proyectos/${encodeURIComponent(name)}/conflictos`, { cache: "no-store" }))).json();
+}
+
+/** Aplica las elecciones. `stale`: los conflictos ya no son los que se vieron (409). */
+export async function resolveConflicts(name: string, seen: FileConflict[], resolutions: Resolution[]): Promise<{ stale: true } | { stale: false; outcome: CloudProjectStatus }> {
+  const r = await fetch(`${nube}/proyectos/${encodeURIComponent(name)}/conflictos`, json("POST", { seen, resolutions }));
+  if (r.status === 409) return { stale: true };
+  return { stale: false, outcome: await (await check(r)).json() };
+}
+
+/** Versión de la nube de un binario en conflicto (solo imágenes se sirven en línea). */
+export function conflictObjectUrl(name: string, sha: string): string {
+  return `${nube}/proyectos/${encodeURIComponent(name)}/objeto/${encodeURIComponent(sha)}`;
 }

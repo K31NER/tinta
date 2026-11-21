@@ -143,6 +143,20 @@ pub async fn conflicts(dir: &Path, ctx: &Ctx<'_>) -> Result<(Vec<FileConflict>, 
     Ok((f.conflicts, solos))
 }
 
+/// Contenido en la nube de la versión remota de un conflicto binario actual (vista previa en
+/// la vista de conflictos). `None` si `sha` no es la versión remota de ningún conflicto de ahora:
+/// así no se puede pedir cualquier objeto del destino. El contenido se comprueba con su SHA-256.
+pub async fn conflict_object(dir: &Path, ctx: &Ctx<'_>, sha: &str) -> Result<Option<Vec<u8>>> {
+    let (conflicts, _) = self::conflicts(dir, ctx).await?;
+    let es_remota = conflicts.iter().any(|c| matches!(c, FileConflict::Binary { remote: Some(r), .. } if r.sha256 == sha));
+    if !es_remota {
+        return Ok(None);
+    }
+    let primary = ctx.targets.first().context("No hay ningún destino de respaldo configurado")?;
+    let data = Remote::new(primary.backend.as_ref()).object(sha).await?;
+    Ok(Some(data.as_ref().clone()))
+}
+
 /// Aplica las decisiones del usuario, escribe el resultado y sube el commit de unión. Si los
 /// conflictos actuales no son los que vio el usuario (`seen`), no hace nada y falla.
 ///

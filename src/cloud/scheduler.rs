@@ -378,6 +378,15 @@ impl Cloud {
         }
     }
 
+    /// Tras resolver conflictos desde la interfaz: el estado del proyecto pasa a ser el
+    /// resultado (si no, seguiría diciendo «conflicto» hasta la vuelta siguiente).
+    pub fn resolved(&self, name: &str, outcome: &Outcome) {
+        let mut v = serde_json::to_value(outcome).unwrap_or_else(|_| json!({ "state": "error" }));
+        let mut g = self.lock();
+        v["skipped"] = g.projects.get(name).and_then(|p| p.get("skipped").cloned()).unwrap_or_else(|| json!([]));
+        g.projects.insert(name.to_string(), v);
+    }
+
     /// Apunta el resultado de una vuelta: estado del proyecto, de los destinos y reintento.
     fn record(&self, name: &str, rep: &SyncReport, dest_ids: &[String]) {
         let now = unix_now();
@@ -604,7 +613,7 @@ impl Cloud {
     }
 
     /// Estado para la interfaz:
-    /// `{ health, destinations: [{id, ok, last_ok, error}], projects: { nombre: {state, …} } }`.
+    /// `{ health, destinations: [{id, ok, last_ok, error}], projects: { nombre: {state, …} }, pending: [nombre] }`.
     pub fn status(&self) -> Value {
         let health = self.store.health();
         let s = self.store.load();
@@ -624,6 +633,9 @@ impl Cloud {
             })
             .collect();
         let projects: serde_json::Map<String, Value> = g.projects.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        json!({ "health": health, "destinations": destinations, "projects": projects })
+        // Guardados que esperan la pausa del modo «al guardar» para subir.
+        let mut pending: Vec<&String> = g.dirty.keys().collect();
+        pending.sort();
+        json!({ "health": health, "destinations": destinations, "projects": projects, "pending": pending })
     }
 }

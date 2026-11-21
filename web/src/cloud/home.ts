@@ -10,19 +10,11 @@ import { icons } from "../icons";
 import { askConfirm } from "../ui";
 import { PROVIDERS, credsFrom, providerById, type Provider } from "./providers";
 import { listsSignature } from "./signature";
+import { ago } from "./picks";
 
 const INTERVALS = [5, 15, 30, 60];
 const POLL_MS = 3000;
 
-/** «hace 2 min», «hace 3 h»… */
-const ago = (secs: number) => {
-  const mins = Math.round((Date.now() / 1000 - secs) / 60);
-  const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
-  if (mins < 1) return "hace un momento";
-  if (mins < 60) return rtf.format(-mins, "minute");
-  if (mins < 60 * 24) return rtf.format(-Math.round(mins / 60), "hour");
-  return rtf.format(-Math.round(mins / 1440), "day");
-};
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Logo del proveedor en su recuadro (o un icono neutro si es desconocido). */
