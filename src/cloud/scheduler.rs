@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Result};
@@ -92,7 +92,13 @@ pub struct Cloud {
     wake: Notify,
     /// Se cancela al cerrar: no empieza ningún trabajo nuevo.
     stopped: CancellationToken,
+    /// Guarda lo pendiente del editor de un proyecto y dice si tiene archivos abiertos (ver
+    /// `set_editor`). Sin él, ningún proyecto cuenta como abierto.
+    editor: OnceLock<EditorHook>,
 }
+
+/// Ver `Cloud::set_editor`.
+pub type EditorHook = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -118,7 +124,14 @@ impl Cloud {
             inner: Mutex::default(),
             wake: Notify::new(),
             stopped: CancellationToken::new(),
+            editor: OnceLock::new(),
         })
+    }
+
+    /// Lo pone `AppState` al arrancar: antes de sincronizar un proyecto, `f(carpeta)` guarda lo
+    /// que el editor aún no ha guardado y devuelve si tiene archivos abiertos. Bloquea (E/S).
+    pub fn set_editor(&self, f: EditorHook) {
+        let _ = self.editor.set(f);
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -374,7 +387,15 @@ impl Cloud {
             },
             Ok((targets, mut errs)) => {
                 let ctx = Ctx { targets: &targets, sync: s.sync, device: &s.device_id, device_name: &s.device_name };
-                let mut rep = engine::sync_project(&dir, name, &ctx).await;
+                // Lo escrito en el editor cuenta, y un proyecto abierto no va a la papelera.
+                let en_editor = match self.editor.get().cloned() {
+                    Some(f) => {
+                        let d = dir.clone();
+                        tokio::task::spawn_blocking(move || f(&d)).await.unwrap_or(true)
+                    }
+                    None => false,
+                };
+                let mut rep = engine::sync_project_open(&dir, name, &ctx, en_editor).await;
                 rep.target_errors.append(&mut errs);
                 // Solo una subida deja commits viejos que limpiar.
                 if matches!(rep.outcome, Outcome::Uploaded { .. }) {

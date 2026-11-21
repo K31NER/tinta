@@ -103,6 +103,9 @@ pub fn build_state_with(cfg: Config, make_cloud: impl FnOnce(PathBuf, PathBuf) -
     let _ = collab.on_saved.set(Arc::new(move |dir: &std::path::Path| c.saved(dir)));
     let c = cloud.clone();
     let _ = collab.on_opened.set(Arc::new(move |dir: &std::path::Path| c.opened(dir)));
+    // Débil: la nube no mantiene vivo el editor (y no hay ciclo entre los dos).
+    let co = Arc::downgrade(&collab);
+    cloud.set_editor(Arc::new(move |dir: &std::path::Path| co.upgrade().is_some_and(|c| c.flush_for_cloud(dir))));
     Ok(Arc::new(AppState {
         collab,
         cloud,

@@ -127,6 +127,17 @@ impl Collab {
         Ok(())
     }
 
+    /// Para la nube, antes de sincronizar: guarda lo que el editor aún no ha guardado y dice
+    /// si el proyecto tiene archivos abiertos (entonces no se tira aunque lo borren en otro
+    /// equipo). Si no se puede guardar, lo registra y lo da igualmente por abierto.
+    pub fn flush_for_cloud(&self, dir: &Path) -> bool {
+        let abierto = self.rooms.lock().unwrap().keys().any(|(d, _)| d == dir);
+        if abierto && let Err(e) = self.save_project(dir) {
+            tracing::error!("no se pudo guardar {} antes de respaldar: {e}", dir.display());
+        }
+        abierto
+    }
+
     /// Salas abiertas (para el vigilante de disco).
     pub fn rooms(&self) -> Vec<Arc<Room>> {
         self.rooms.lock().unwrap().values().cloned().collect()

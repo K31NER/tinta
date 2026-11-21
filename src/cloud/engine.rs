@@ -121,8 +121,14 @@ fn diff_count(a: &BTreeMap<String, FileRef>, b: &BTreeMap<String, FileRef>) -> u
 /// Quien llama (Task 9) debe serializar los trabajos de un mismo proyecto (sync, resolve,
 /// download) y no ejecutar `gc` a la vez que una sincronización de ese destino.
 pub async fn sync_project(dir: &Path, name: &str, ctx: &Ctx<'_>) -> SyncReport {
+    sync_project_open(dir, name, ctx, false).await
+}
+
+/// Como `sync_project`; `en_editor`: el proyecto tiene archivos abiertos en el editor (ya
+/// guardados por quien llama). Así, si lo borraron en otro equipo, no va a la papelera.
+pub async fn sync_project_open(dir: &Path, name: &str, ctx: &Ctx<'_>, en_editor: bool) -> SyncReport {
     let mut rep = SyncReport { outcome: Outcome::UpToDate, skipped: Vec::new(), target_errors: Vec::new() };
-    rep.outcome = match run(dir, name, ctx, None, &mut rep).await {
+    rep.outcome = match run(dir, name, ctx, None, en_editor, &mut rep).await {
         Ok(o) => o,
         Err(e) => Outcome::Error { message: format!("{e:#}") },
     };
@@ -166,7 +172,8 @@ pub async fn conflict_object(dir: &Path, ctx: &Ctx<'_>, sha: &str) -> Result<Opt
 /// Se serializa con el resto de trabajos del proyecto (ver `sync_project`).
 pub async fn resolve(dir: &Path, name: &str, ctx: &Ctx<'_>, res: &[Resolution], seen: &[FileConflict]) -> Result<Outcome> {
     let mut rep = SyncReport { outcome: Outcome::UpToDate, skipped: Vec::new(), target_errors: Vec::new() };
-    run(dir, name, ctx, Some((res, seen)), &mut rep).await
+    // Quien resuelve está trabajando en el proyecto: si lo borraron en otro equipo, no se tira.
+    run(dir, name, ctx, Some((res, seen)), true, &mut rep).await
 }
 
 fn base_commit<'s>(state: &'s LocalState, ctx: &Ctx<'_>) -> Option<&'s str> {
@@ -241,6 +248,7 @@ async fn run(
     name: &str,
     ctx: &Ctx<'_>,
     resolution: Option<(&[Resolution], &[FileConflict])>,
+    en_editor: bool,
     rep: &mut SyncReport,
 ) -> Result<Outcome> {
     let primary = ctx.targets.first().context("No hay ningún destino de respaldo configurado")?;
@@ -280,7 +288,11 @@ async fn run(
     }
     .await;
     let (commits, principal_caido) = match leido {
-        Ok((Some(d), _)) => return borrado_en_otro_equipo(&dir, name, &mut state, &d, &l0, primary, !rep.skipped.is_empty()).await,
+        Ok((Some(d), _)) => {
+            // Abierto en el editor cuenta como cambio sin subir: no se tira lo que alguien edita.
+            let sin_subir = !rep.skipped.is_empty() || en_editor;
+            return borrado_en_otro_equipo(&dir, name, &mut state, &d, &l0, primary, sin_subir).await;
+        }
         Ok((None, c)) => (c, None),
         // Sin poder leer el principal no se une ni se escribe nada, pero los secundarios
         // reciben el estado local (salvo con un conflicto pendiente o al resolver).
@@ -422,8 +434,9 @@ async fn run(
 }
 
 /// El proyecto lleva marca de borrado en el principal. Sin cambios sin subir (el estado local
-/// es el `last_commit` de la marca o la base) va a la papelera; si no, no se toca, se deja de
-/// sincronizar y se recuerda en el estado local. Nunca sube nada.
+/// es el `last_commit` de la marca o la base) va a la papelera; si no (o si `con_omitidos`:
+/// archivos sin respaldar o abiertos en el editor), no se toca, se deja de sincronizar y se
+/// recuerda en el estado local. Nunca sube nada.
 async fn borrado_en_otro_equipo(
     dir: &Path,
     name: &str,

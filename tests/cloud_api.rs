@@ -603,3 +603,42 @@ dos
 dos en el editor
 ");
 }
+
+/// «tesis» respaldado aquí y marcado como borrado desde otro equipo.
+async fn borrado_desde_otro_equipo(t: &Path, st: &Shared, mem: &Arc<MemBackend>) -> PathBuf {
+    let dir = proyecto(st, "tesis");
+    respaldar(st, "tesis").await;
+    let otro = t.join("otro");
+    std::fs::create_dir_all(&otro).unwrap();
+    let targets = [Target { id: "d1".into(), backend: mem.clone() }];
+    let ctx = ctx_de(&targets, "otro");
+    let pid = format::load_state(&dir).unwrap().project_id;
+    let nombre = download(&otro, &pid, &ctx).await.unwrap();
+    tinta::cloud::engine::mark_deleted(&otro.join(nombre), &ctx).await.unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn borrado_en_otro_equipo_no_tira_un_proyecto_abierto_en_el_editor() {
+    // Con una edición aún sin guardar: se guarda antes de mirar y cuenta como cambio.
+    let (t, st, mem) = state(vec![]);
+    let dir = borrado_desde_otro_equipo(t.path(), &st, &mem).await;
+    let _room = editar_sin_guardar(&st, &dir, "main.tex", 3, "tres en el editor");
+    respaldar(&st, "tesis").await;
+    assert!(dir.join("main.tex").exists(), "{}", st.cloud.status());
+    assert!(std::fs::read_to_string(dir.join("main.tex")).unwrap().contains("tres en el editor"));
+    assert!(format::load_state(&dir).unwrap().unsynced_after_delete);
+    let s = st.cloud.status();
+    assert_eq!(s["projects"]["tesis"]["state"], "deleted_elsewhere", "{s}");
+    assert_eq!(s["projects"]["tesis"]["moved_to_trash"], false, "{s}");
+
+    // Abierto en el editor aunque sin cambios: tampoco va a la papelera.
+    let (t, st, mem) = state(vec![]);
+    let dir = borrado_desde_otro_equipo(t.path(), &st, &mem).await;
+    let pdir = tinta::paths::project_dir(&st.root, "tesis").unwrap();
+    let _room = st.collab.join(&pdir, "main.tex", &dir.join("main.tex")).unwrap();
+    respaldar(&st, "tesis").await;
+    assert!(dir.join("main.tex").exists(), "{}", st.cloud.status());
+    assert!(format::load_state(&dir).unwrap().unsynced_after_delete);
+    assert_eq!(st.cloud.status()["projects"]["tesis"]["moved_to_trash"], false);
+}
