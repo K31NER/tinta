@@ -270,7 +270,7 @@ pub fn trash_entry(project: &Path, rel: &str) -> Result<String> {
     if entry.symlink_metadata().is_err() {
         return Err(paths::PathError::NotFound.into());
     }
-    trash::delete(&entry).map_err(|e| {
+    to_recycle_bin(&entry).map_err(|e| {
         anyhow::anyhow!("no se pudo mover a la papelera ({e}). ¿Está abierto en otro programa?")
     })?;
     Ok(rel.to_string())
@@ -279,9 +279,25 @@ pub fn trash_entry(project: &Path, rel: &str) -> Result<String> {
 /// Mueve un proyecto a la papelera del sistema (se puede recuperar desde ahí).
 pub fn trash(root: &Path, name: &str) -> Result<()> {
     let dir = paths::project_dir(root, name)?;
-    trash::delete(&dir).map_err(|e| {
+    to_recycle_bin(&dir).map_err(|e| {
         anyhow::anyhow!("no se pudo mover a la papelera ({e}). ¿Hay algún archivo del proyecto abierto en otro programa?")
     })?;
     let _ = std::fs::remove_dir_all(crate::compile::sandbox::sandbox_dir(&dir));
     Ok(())
+}
+
+/// Papelera del sistema. En macOS con `NSFileManager`, no con Finder por AppleScript: no pide
+/// permiso para controlar Finder y no se queda colgado (en el CI tardaba 120 s y fallaba).
+fn to_recycle_bin(p: &Path) -> std::result::Result<(), trash::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut ctx = trash::TrashContext::default();
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+        ctx.delete(p)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        trash::delete(p)
+    }
 }
