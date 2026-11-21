@@ -73,3 +73,10 @@ export function filterNames(names: string[], query: string): string[] {
   const q = fold(query.trim());
   return q ? names.filter((n) => fold(n).includes(q)) : names;
 }
+
+/** El proyecto sigue en el teléfono pero ya no está en la nube (se borró a mano del bucket, o el
+ *  destino cambió): no se va a actualizar nunca, así que se ofrece quitarlo. Mensaje del modo visor
+ *  (`src/cloud/viewer.rs`). */
+export function isOrphan(st: CloudProjectStatus | undefined): boolean {
+  return st?.state === "error" && /no está en la nube/.test(st.message ?? "");
+}

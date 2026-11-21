@@ -206,6 +206,11 @@ impl Cloud {
         project_dir.file_name().and_then(|n| n.to_str()).map(str::to_string)
     }
 
+    /// Olvida el estado de un proyecto que ya no existe aquí (se borró).
+    pub fn forget(&self, name: &str) {
+        self.lock().projects.remove(name);
+    }
+
     /// Cerrojo de un proyecto: quien use el motor sobre él (resolver, borrar…) lo toma antes,
     /// igual que los trabajos del planificador.
     pub async fn lock_project(&self, name: &str) -> OwnedMutexGuard<()> {

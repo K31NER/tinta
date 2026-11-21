@@ -3,16 +3,17 @@
 // archivos) y «Nube» (destinos). La navegación usa el historial, así que el botón «atrás»
 // de Android vuelve del proyecto a la lista.
 import {
-  backupNow, fetchPdf, fileUrl, getCloud, listFiles, listProjects, readFile,
+  backupNow, deleteProject, fetchPdf, fileUrl, getCloud, listFiles, listProjects, readFile,
   type CloudOverview, type FileEntry,
 } from "../api";
 import { cloudPane } from "../cloud/home";
+import { askConfirm } from "../ui";
 import { h } from "../dom";
 import { icons } from "../icons";
 import { PdfView, pdfFindControl, pdfZoomControl } from "../pdf";
 import { dirEntries, fileKind, formatSize, parentDir } from "./files";
 import { parseRoute, routeUrl, type Route } from "./route";
-import { filterNames, isSyncing, lastSyncLabel, projectLine, projectNames } from "./status";
+import { filterNames, isOrphan, isSyncing, lastSyncLabel, projectLine, projectNames } from "./status";
 
 const POLL_MS = 5000;
 /** Tras pulsar «Sincronizar», el botón sigue girando al menos esto aunque el servidor aún no diga nada. */
@@ -281,12 +282,29 @@ export function renderMobile(app: HTMLElement): void {
       return h("div", { class: "m-viewer" }, head, body);
     };
 
+    const removeHere = async () => {
+      const ok = await askConfirm(`¿Quitar «${name}» del teléfono?`,
+        "Ya no está en tu nube, así que esta copia no se actualiza. Se borra solo de este teléfono; en el PC no cambia nada.",
+        "Quitar", true);
+      if (!ok) return;
+      try {
+        await deleteProject(name);
+        back({ view: "projects" });
+        void loadLocal().then(() => paintProjects());
+      } catch (e) {
+        notices.append(h("p", { class: "m-notice error" }, (e as Error).message));
+      }
+    };
+
     const paintNotices = () => {
       const { tone, text, notices: n } = projectLine(overview?.status.projects[name]);
       const items = [...n];
       if (tone === "error") items.unshift(text);
-      notices.replaceChildren(...items.map((t) => h("p", { class: `m-notice${tone === "error" && t === text ? " error" : ""}` }, t)));
-      notices.hidden = !items.length;
+      const nodes: HTMLElement[] = items.map((t) => h("p", { class: `m-notice${tone === "error" && t === text ? " error" : ""}` }, t));
+      // Ya no está en la nube: no se actualizará nunca. Se puede quitar del teléfono.
+      if (isOrphan(overview?.status.projects[name])) nodes.push(h("button", { type: "button", class: "btn danger m-remove", onclick: removeHere }, "Quitar del teléfono"));
+      notices.replaceChildren(...nodes);
+      notices.hidden = !nodes.length;
     };
 
     const show = (r: Extract<Route, { view: "project" }>) => {

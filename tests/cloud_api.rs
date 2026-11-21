@@ -740,3 +740,16 @@ async fn la_interfaz_del_telefono_se_sirve_en_movil() {
         assert_eq!(r.status(), StatusCode::OK, "{uri}");
     }
 }
+
+#[tokio::test]
+async fn borrar_un_proyecto_lo_quita_del_estado_de_la_nube() {
+    let (_t, st, _) = state(vec![]);
+    proyecto(&st, "tesis");
+    respaldar(&st, "tesis").await;
+    let (_, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert!(v["status"]["projects"].get("tesis").is_some(), "{v}");
+    let (c, _) = api(&st, "DELETE", "/api/projects/tesis", Value::Null).await;
+    assert_eq!(c, StatusCode::OK);
+    let (_, v) = api(&st, "GET", "/api/nube", Value::Null).await;
+    assert!(v["status"]["projects"].get("tesis").is_none(), "{v}");
+}

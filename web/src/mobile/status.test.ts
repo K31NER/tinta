@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CloudOverview, CloudProjectStatus } from "../api.ts";
-import { agoLabel, isSyncing, lastSync, lastSyncLabel, filterNames, projectLine, projectNames } from "./status.ts";
+import { agoLabel, isSyncing, lastSync, lastSyncLabel, filterNames, isOrphan, projectLine, projectNames } from "./status.ts";
 
 const overview = (projects: Record<string, CloudProjectStatus>, extra: { last?: (number | null)[]; destinations?: number; running?: boolean } = {}): CloudOverview => ({
   settings: {
@@ -86,4 +86,11 @@ test("filterNames: busca sin tildes ni mayúsculas, y vacío deja todo", () => {
   assert.deepEqual(filterNames(names, "CALC"), ["Apuntes de cálculo"]);
   assert.deepEqual(filterNames(names, "tesis doc"), ["Tesis doctoral"]);
   assert.deepEqual(filterNames(names, "xyz"), []);
+});
+
+test("isOrphan: solo cuando la nube ya no tiene el proyecto", () => {
+  assert.equal(isOrphan({ state: "error", message: "Este proyecto no está en la nube" } as CloudProjectStatus), true);
+  assert.equal(isOrphan({ state: "error", message: "Sin conexión" } as CloudProjectStatus), false);
+  assert.equal(isOrphan({ state: "up_to_date" } as CloudProjectStatus), false);
+  assert.equal(isOrphan(undefined), false);
 });

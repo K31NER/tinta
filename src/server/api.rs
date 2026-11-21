@@ -852,6 +852,7 @@ async fn delete_project(
         // Sin avisar a la nube: que este equipo no lo vuelva a bajar solo.
         super::cloud_api::ignore_deleted(&st, cloud_id);
     }
+    st.cloud.forget(&name);
     crate::organize::project_changed(&st.root, &name, None);
     Ok(Json(json!({ "ok": true })))
 }
