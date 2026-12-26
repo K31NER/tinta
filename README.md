@@ -1,332 +1,698 @@
-# Tinta
-
-Editor LaTeX **local, colaborativo y open source**. Es un único programa para Windows y macOS (con una app para Android que muestra tus proyectos de la nube) que:
-
-- abre un editor en el navegador (`http://127.0.0.1:4646`) con resaltado de LaTeX y vista previa del PDF;
-- compila con [Tectonic](https://tectonic-typesetting.github.io) cada vez que guardas, sin instalar una distribución TeX completa;
-- te deja **invitar a otra persona** con un enlace temporal: los dos editáis a la vez y veis el cursor del otro;
-- guarda todo en carpetas normales de tu disco, así que puedes editar los mismos archivos con otras herramientas (VS Code, Claude Code, git…) y Tinta incorpora los cambios sin perder lo que estéis escribiendo.
-
-Tus documentos no salen de tu ordenador salvo mientras haya una invitación activa, y en ese caso solo el proyecto al que invitaste.
-
 <p align="center">
-  <a href="https://github.com/K31NER/tinta/releases/latest"><img alt="Descargar para Windows" src="https://img.shields.io/badge/Windows-Descargar-0078D6?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yIDMuNSAxMCAyLjR2OC4xSDJ6TTExIDIuMyAyMiAuOHY5LjdIMTF6TTIgMTEuNWg4djguMUwyIDE4LjV6TTExIDExLjVoMTF2OS43bC0xMS0xLjV6Ii8+PC9zdmc+"></a>
-  <a href="https://github.com/K31NER/tinta/releases/latest/download/Tinta_macos-arm64.dmg"><img alt="Descargar para macOS con Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/K31NER/tinta/releases/latest/download/Tinta_macos-x64.dmg"><img alt="Descargar para macOS con Intel" src="https://img.shields.io/badge/macOS-Intel-555555?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/K31NER/tinta/releases/latest"><img alt="Descargar para Android" src="https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
+  <img src="desktop/icons/icon.png" width="112" alt="Tinta logo">
 </p>
 
----
+<h1 align="center">Tinta</h1>
 
-## Requisitos
+<p align="center">A local, collaborative, open source LaTeX editor.</p>
 
-| Programa | Para qué | Windows | macOS |
-|---|---|---|---|
-| **tectonic** | compilar el LaTeX (obligatorio) | `scoop install tectonic` o `winget install TectonicTypesetting.Tectonic` | `brew install tectonic` |
-| **cloudflared** | invitar a otra persona (opcional) | `winget install Cloudflare.cloudflared` o `scoop install cloudflared` | `brew install cloudflared` |
+<p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
 
-Al arrancar, Tinta comprueba que estén en el `PATH` y, si falta alguno, te dice cómo instalarlo. Sin `cloudflared` todo funciona salvo el botón **Invitar**.
+<p align="center">
+  <a href="https://github.com/K31NER/tinta/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/K31NER/tinta?style=flat"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue?style=flat"></a>
+  <a href="#install"><img alt="Platforms: Windows, macOS and Android (viewer)" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android%20(viewer)-555555?style=flat"></a>
+  <a href="#architecture"><img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e?style=flat&logo=rust&logoColor=white"></a>
+</p>
 
-La primera compilación tarda un poco más: Tectonic descarga una sola vez los paquetes de LaTeX que necesita y los guarda en caché.
+Tinta is a single program for Windows and macOS that lets you write LaTeX with the PDF next to it, on your own computer.
+It compiles every time you save, without a full TeX distribution, and lets you invite someone to edit with you through a
+temporary link. A companion Android app shows the projects you back up to the cloud.
 
-## Instalación
+Your projects are ordinary folders on your disk, and your documents never leave your computer unless you use a feature
+that needs it: an active invitation (only the project you shared), [cloud backup](#cloud-backup) or the
+[AI assistant](#ai-assistant).
 
-Tinta viene de dos formas, con exactamente el mismo editor:
+> The interface and the terminal messages are currently **in Spanish only**. In this document, the real name of each
+> button or menu is given in parentheses.
 
-- **App de escritorio**, recomendada: se abre en su propia ventana, sin navegador ni terminal. Al cerrar la ventana se guarda todo y se cierran el túnel y las invitaciones.
-- **Programa de terminal** (`tinta`): abre el editor en tu navegador y se cierra con Ctrl+C. Es útil para scripts o si prefieres el navegador.
+<p align="center">
+  <a href="https://github.com/K31NER/tinta/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-0078D6?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yIDMuNSAxMCAyLjR2OC4xSDJ6TTExIDIuMyAyMiAuOHY5LjdIMTF6TTIgMTEuNWg4djguMUwyIDE4LjV6TTExIDExLjVoMTF2OS43bC0xMS0xLjV6Ii8+PC9zdmc+"></a>
+  <a href="https://github.com/K31NER/tinta/releases/latest/download/Tinta_macos-arm64.dmg"><img alt="Download for macOS with Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/K31NER/tinta/releases/latest/download/Tinta_macos-x64.dmg"><img alt="Download for macOS with Intel" src="https://img.shields.io/badge/macOS-Intel-555555?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/K31NER/tinta/releases/latest"><img alt="Download for Android" src="https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
+</p>
 
-### App de escritorio
+<p align="center">
+  <img src="capturas/editor.png" width="820" alt="The editor: project files on the left, LaTeX code with a second person's cursor in the middle and the compiled PDF on the right">
+</p>
 
-Descarga el instalador de tu sistema desde **Releases**, o desde los artefactos de *Actions*:
+## Features
 
-- **Windows:** `Tinta_x.y.z_x64-setup.exe`, que se instala solo para tu usuario y sin permisos de administrador (también hay un `.msi`).
-- **macOS:** `Tinta_macos-arm64.dmg` (Apple Silicon) o `Tinta_macos-x64.dmg` (Intel). Arrastra **Tinta** a *Aplicaciones* y, como la app no está firmada, ejecuta una vez:
+- **Code and PDF side by side**: LaTeX highlighting, autocompletion, errors underlined in the code and jumps from the code
+  to the PDF and back.
+- **Compiles on save** with [Tectonic](https://tectonic-typesetting.github.io), with no full TeX distribution to install.
+- **[Real-time collaboration](#inviting-someone)**: you both edit at once and see each other's cursor. The other person only
+  needs a browser.
+- **[Visual mode](#visual-mode)**: write on a page, as in Word or Google Docs, while Tinta saves plain LaTeX.
+- **[Formula, chart and diagram tools](#tools-bar-above-the-code)**: with live previews, and charts from CSV, JSON, Excel
+  or Parquet.
+- **[AI assistant](#ai-assistant)**: edits the document and repairs compilation errors using free OpenRouter models.
+- **[Voice dictation](#voice-dictation)** in Spanish that runs on your computer.
+- **[Paper library](#paper-library)**: stores papers and translates them from English to Spanish offline.
+- **[Cloud backup](#cloud-backup)** to your own S3 bucket or WebDAV folder, with optional sync between computers.
+- **Plain folders**: edit the same files with other tools (VS Code, Claude Code, git…) and Tinta merges the changes without
+  losing what you are typing.
+
+| Projects | Visual mode | Charts from data |
+|---|---|---|
+| ![Home screen with project thumbnails, favorites and groups](capturas/proyectos.png) | ![A report being edited on a page in Visual mode](capturas/visual.png) | ![Dialog that builds a bar chart from a CSV file](capturas/grafica.png) |
+
+## Install
+
+1. Download the file for your system from [Releases](https://github.com/K31NER/tinta/releases/latest).
+2. Install [Tectonic](#requirements), which compiles the LaTeX.
+
+Tinta comes in two forms with exactly the same editor:
+
+- **Desktop app**, recommended: opens in its own window, with no browser or terminal. Closing the window saves everything
+  and closes the tunnel and the invitations.
+- **Terminal program** (`tinta`): opens the editor in your browser and closes with Ctrl+C. Useful for scripts, or if you
+  prefer the browser.
+
+### Desktop app
+
+- **Windows:** `Tinta_x.y.z_x64-setup.exe`, which installs for your user only and needs no administrator rights. There is
+  also an `.msi` (`Tinta_x.y.z_x64_es-ES.msi`). The installer is not signed: if Windows SmartScreen warns you, click
+  *More info* → *Run anyway*.
+- **macOS:** `Tinta_macos-arm64.dmg` (Apple Silicon) or `Tinta_macos-x64.dmg` (Intel), for macOS 11 or later. Drag **Tinta**
+  to *Applications* and, since the app is not signed, run this once:
 
   ```sh
   xattr -dr com.apple.quarantine /Applications/Tinta.app
   ```
 
-La app no lleva un navegador dentro: usa el motor web del sistema, que es **WebView2** en Windows (ya viene con Windows 10 y 11) y **WebKit** en macOS. Por eso el instalador ocupa unos 4 MB.
+The app does not bundle a browser. It uses the system's web engine: **WebView2** on Windows (already included in Windows 10
+and 11) and **WebKit** on macOS. That is why the installers are only about 8 to 12 MB.
 
-Sigue necesitando `tectonic`, y `cloudflared` para invitar (ver *Requisitos*). En macOS, la app los busca también en las carpetas de Homebrew (`/opt/homebrew/bin` y `/usr/local/bin`).
+- **If you open the app twice,** the window that was already open gets the focus.
+- **If port 4646 is taken** (for example, because `tinta` is open in a terminal), the app uses the next free port.
+- **The download button** saves the PDF to your *Downloads* folder and opens it. **Export** (*Exportar*) saves the `.zip`
+  there and shows it in Explorer or Finder. Tinta writes the file itself, without going through the WebView's download.
 
-- **Si abres la app dos veces,** se enfoca la ventana que ya estaba abierta.
-- **Si el puerto 4646 está ocupado** (por ejemplo, porque `tinta` está abierto en una terminal), la app usa el siguiente puerto libre.
-- **El botón de descargar** guarda el PDF en tu carpeta *Descargas* y lo abre; **Exportar** guarda ahí el `.zip` y lo señala en el Explorador o el Finder. Lo escribe Tinta directamente, sin pasar por la descarga del WebView.
+### Requirements
 
-### App para Android (solo ver)
+| Program | What for | Windows | macOS |
+|---|---|---|---|
+| **tectonic** | compiling the LaTeX (required) | `scoop install tectonic` or `winget install TectonicTypesetting.Tectonic` | `brew install tectonic` |
+| **cloudflared** | inviting someone (optional) | `winget install Cloudflare.cloudflared` or `scoop install cloudflared` | `brew install cloudflared` |
 
-**`Tinta_x.y.z_android-arm64.apk`** (unos 25 MB, teléfonos ARM64 con Android 8 o superior) sirve para **leer en el celular los proyectos que respaldas en la nube** desde el PC. No compila ni edita: no necesita Tectonic, porque el PDF viene de la nube con cada respaldo.
+On startup, Tinta checks that they are in the `PATH` and, if one is missing, tells you how to install it. On macOS, the app
+also looks in the Homebrew folders (`/opt/homebrew/bin` and `/usr/local/bin`). Without `cloudflared`, everything works
+except the **Invite** (*Invitar*) button.
 
-- **Instalarla:** abre el `.apk` en el teléfono y permite *instalar apps de origen desconocido* cuando Android lo pida.
-- **Conectarla:** en la pestaña **Nube**, añade el mismo destino que usas en el PC (por ejemplo Backblaze B2, con su región, bucket y claves). Los proyectos se bajan solos, al abrir la app, cada 15 minutos y con **Sincronizar**.
-- **Proyectos:** buscador, y en cada proyecto las pestañas **PDF** (zoom con dos dedos, buscar y **Compartir**, que abre el menú de Android para mandarlo o guardarlo en Archivos o Drive) y **Archivos** (los `.tex`, `.bib` e imágenes, en solo lectura).
-- **Solo baja:** el teléfono nunca sube cambios ni borra nada en la nube. Si borras un proyecto en el PC con «Borrarlo también de la nube», el teléfono quita su copia en la siguiente sincronización. Sin internet se siguen viendo las copias ya bajadas. Un proyecto que ya no está en la nube (por ejemplo, porque lo borraste a mano del bucket) muestra **Quitar del teléfono**.
+The first compilation takes a little longer: Tectonic downloads the LaTeX packages it needs once and caches them.
 
-### Programa de terminal: binario ya compilado
+### Android app (view only)
 
-Descarga el paquete de tu sistema desde la página **Releases** del repositorio (o, si aún no hay release, desde los artefactos de la última ejecución de *Actions*):
+**`Tinta_x.y.z_android-arm64.apk`** (about 25 MB, for ARM64 phones with Android 8 or later) is for **reading on your phone
+the projects you back up to the cloud** from your computer. It does not compile or edit. It does not need Tectonic, because
+the PDF comes from the cloud with each backup.
+
+- **Installing it:** open the `.apk` on the phone and allow *installing unknown apps* when Android asks.
+- **Connecting it:** in the **Cloud** tab (*Nube*), add the same destination you use on your computer (for example Backblaze
+  B2, with its region, bucket and keys). Projects are downloaded on their own when you open the app, every 15 minutes, and
+  with **Sync** (*Sincronizar*).
+- **Projects:** there is a search box, and each project has two tabs. **PDF** offers pinch to zoom, search and **Share**
+  (*Compartir*), which opens the Android menu to send it or save it to Files or Drive. **Files** (*Archivos*) shows the
+  `.tex`, `.bib` and images, read-only.
+- **Download only:** the phone never uploads changes or deletes anything in the cloud. If you delete a project on your
+  computer with "Delete it from the cloud too" (*Borrarlo también de la nube*), the phone removes its copy on the next sync.
+  Without internet, you can still see the copies already downloaded. A project that is no longer in the cloud (for example,
+  because you deleted it from the bucket by hand) shows **Remove from phone** (*Quitar del teléfono*).
+
+### Terminal program
+
+Download the package for your system from [Releases](https://github.com/K31NER/tinta/releases/latest):
 
 - `tinta-windows-x64.zip`
-- `tinta-macos-arm64.tar.gz` (Mac con Apple Silicon: M1, M2, M3…)
-- `tinta-macos-x64.tar.gz` (Mac con Intel)
+- `tinta-macos-arm64.tar.gz` (Mac with Apple Silicon: M1, M2, M3…)
+- `tinta-macos-x64.tar.gz` (Mac with Intel)
 
-**Windows.** Descomprime el zip y pon `tinta.exe` en una carpeta que esté en el `PATH`; por ejemplo, `%USERPROFILE%\bin`. Si Windows SmartScreen avisa, pulsa *Más información* → *Ejecutar de todas formas*: el binario no está firmado.
+**Windows.** Unzip it and put `tinta.exe` in a folder that is in your `PATH`, for example `%USERPROFILE%\bin`. If Windows
+SmartScreen warns you, click *More info* → *Run anyway*: the binary is not signed.
 
 **macOS.**
 
 ```sh
 tar -xzf tinta-macos-arm64.tar.gz
 cd tinta-macos-arm64
-xattr -d com.apple.quarantine tinta   # el binario no está firmado; sin esto, Gatekeeper lo bloquea
+xattr -d com.apple.quarantine tinta   # the binary is not signed; without this, Gatekeeper blocks it
 sudo mv tinta /usr/local/bin/
 ```
 
-### Compilar desde el código
+### Build from source
 
-Necesitas Rust estable (<https://rustup.rs>) y Node.js 20 o superior.
+You need stable Rust (<https://rustup.rs>) and Node.js 20 or later.
 
 ```sh
 cd web && npm ci && npm run build && cd ..
 cargo build --release
-# el binario queda en target/release/tinta (o tinta.exe en Windows)
+# the binary ends up in target/release/tinta (or tinta.exe on Windows)
 
-# App de escritorio e instaladores (en target/release/bundle/)
+# Desktop app and installers (in target/release/bundle/)
 cd desktop && ../web/node_modules/.bin/tauri build
 ```
 
-En macOS, la app de escritorio necesita las herramientas de línea de comandos de Xcode (`xcode-select --install`).
+On macOS, the desktop app needs the Xcode command line tools (`xcode-select --install`).
 
-**APK de Android:** necesita además el JDK 17, el SDK y el NDK de Android (`ANDROID_HOME` y `NDK_HOME`) y el destino de Rust `aarch64-linux-android` (`rustup target add aarch64-linux-android`). Después:
+The frontend (CodeMirror, Yjs, PDF.js) is packed inside the binary: no CDN is used at run time.
+
+<details>
+<summary><b>Building the Android APK</b></summary>
+
+You also need JDK 17, the Android SDK and NDK (`ANDROID_HOME` and `NDK_HOME`) and the Rust target `aarch64-linux-android`
+(`rustup target add aarch64-linux-android`). Then:
 
 ```sh
-mobile/build-apk.sh   # deja mobile/apk/Tinta_x.y.z_android-arm64.apk
+mobile/build-apk.sh   # leaves mobile/apk/Tinta_x.y.z_android-arm64.apk
 ```
 
-El APK se firma con la clave de `~/.tinta-android/keystore.properties` (`storeFile`, `keyAlias`, `password`), que no va en el repositorio. En Windows, si no está activado el *Modo de programador*, el script copia la biblioteca en vez de enlazarla.
+The APK is signed with the key in `~/.tinta-android/keystore.properties` (`storeFile`, `keyAlias`, `password`), which is not
+in the repository. On Windows, if *Developer Mode* is off, the script copies the library instead of linking it.
 
-El frontend (CodeMirror, Yjs, PDF.js) se empaqueta dentro del binario: no se usa ningún CDN en tiempo de ejecución.
+</details>
 
-## Uso
+## Usage
 
 ```sh
-tinta                  # igual que «tinta open»: arranca y abre el navegador
+tinta                  # same as "tinta open": starts and opens the browser
 tinta open --no-browser
-tinta new tesis        # crea ~/Tinta/tesis/main.tex con una plantilla
-tinta list             # lista los proyectos
-tinta config           # muestra la configuración efectiva y dónde está su archivo
+tinta new tesis        # creates ~/Tinta/tesis/main.tex from a template
+tinta list             # lists the projects
+tinta config           # shows the effective configuration and where its file is
 tinta --dir D:\Latex --port 5000 open
 ```
 
-Cada proyecto es una subcarpeta de `~/Tinta` (en Windows, `C:\Users\<tú>\Tinta`). El archivo principal es `main.tex`; si no existe, Tinta usa el primer `.tex` de la raíz (por orden alfabético) que contenga `\documentclass`.
+The editor opens at `http://127.0.0.1:4646`. Each project is a subfolder of `~/Tinta` (on Windows, `C:\Users\<you>\Tinta`).
+The main file is `main.tex`; if there is none, Tinta uses the first `.tex` in the root (alphabetically) that contains
+`\documentclass`.
 
-En la pantalla de proyectos, pasa el ratón por una tarjeta para **renombrar** o **eliminar** el proyecto. Al eliminarlo, se mueve a la Papelera del sistema y puedes recuperarlo desde ahí. No se puede renombrar ni eliminar un proyecto mientras esté abierto en otra ventana o lo use un invitado; además, al hacerlo se revocan sus invitaciones.
+To close Tinta, press **Ctrl+C** in the terminal or close the window in the desktop app. Everything is saved, the tunnel
+closes and all invitation links stop working.
 
-Para **importar** un proyecto, pulsa *Importar* en la pantalla de proyectos (o arrastra los archivos a la página). Puedes elegir:
+### Home screen
 
-- un `.tex` suelto, junto con sus imágenes o su `.bib` si los seleccionas a la vez;
-- un `.zip` con el proyecto entero, que es como exportan Overleaf y Prism (*Menú → Download → Source*). Si todo está dentro de una carpeta, se quita ese nivel.
+- **New project:** *Nuevo* asks for a name and a **template**: article, coursework (cover, table of contents, table and
+  references), report or thesis, presentation (Beamer), letter, résumé or blank.
+- **View:** a grid with the first page of each project's last compiled PDF, or a list you can sort by name or date. The
+  button is next to the search box and the choice is remembered. **/** or **Ctrl+K** go to the search box.
+- **Thumbnails:** stored inside each project (`.tinta/thumb.jpg`) and redone on their own when the PDF changes.
+- **Sidebar:** *Todos los proyectos* shows every project; *Favoritos* and each group filter them. The projects folder and
+  **Settings** (*Configuración*) are at the bottom.
+- **Favorites:** the star on each project. Favorites always come first in the list.
+- **Groups:** the **+** next to *Grupos* creates one. To add or remove a project, open its menu (**⋯** or right click) →
+  *Grupos…*; a project can be in several. Right click or *⋯* on a group to rename or delete it (deleting a group does not
+  delete its projects).
+- **Project menu:** also has *Renombrar* (rename), *Exportar en .zip* (export) and *Eliminar* (delete).
+- Favorites and groups are saved in `.tinta-inicio.json`, inside the projects folder, and survive renaming or deleting
+  projects. Guests have no access to them.
 
-Al importar un `.zip` se ignoran los archivos ocultos y se rechazan las rutas que intenten salir de la carpeta. Además, hay un límite de 5.000 archivos y 500 MB descomprimidos. El tamaño del archivo subido está limitado por `max_upload_mb`.
+**Renaming and deleting.** You can also hover over a card to **rename** or **delete** the project. A deleted project goes to
+the system's Recycle Bin or Trash, and you can recover it from there. You cannot rename or delete a project while it is open
+in another window or a guest is using it. Doing so also revokes its invitations.
 
-En la app de escritorio instalada, **Desinstalar Tinta** está en **Configuración** (abajo, en *Aplicación*). En Windows abre el desinstalador; en macOS mueve la app a la Papelera. Tus proyectos no se borran.
+**Importing.** Click *Importar* (or drag the files onto the page). You can choose:
 
-Pulsa **Ctrl+C** en la terminal (o cierra la ventana, en la app de escritorio) para cerrar Tinta. Al cerrarlo se guarda todo, se cierra el túnel y dejan de funcionar todos los enlaces de invitación.
+- a single `.tex`, together with its images or its `.bib` if you select them at the same time;
+- a `.zip` with the whole project, which is how Overleaf and Prism export (*Menu → Download → Source*). If everything is
+  inside one folder, that level is removed.
 
-### En la portada
+When importing a `.zip`, hidden files are ignored and paths that try to leave the folder are rejected. There is a limit of
+5,000 files and 500 MB uncompressed. The size of the uploaded file is limited by `max_upload_mb`.
 
-- **Proyecto nuevo:** *Nuevo* pide el nombre y una **plantilla**: artículo, trabajo de clase (portada, índice, tabla y referencias), informe o tesis, presentación (Beamer), carta, currículum o en blanco.
-- **Miniaturas:** se guardan dentro de cada proyecto (`.tinta/thumb.jpg`) y se rehacen solas cuando cambia el PDF.
+**Uninstalling.** In the installed desktop app, **Uninstall Tinta** (*Desinstalar Tinta*) is in **Settings**
+(*Configuración*), at the bottom, under *Aplicación*. On Windows it opens the uninstaller; on macOS it moves the app to the
+Trash. Your projects are not deleted.
 
-- **Vista:** cuadrícula con la primera página del último PDF compilado de cada proyecto, o lista (ordenable por nombre o por fecha). El botón está junto al buscador y se recuerda. **/** o **Ctrl+K** llevan al buscador.
-- **Barra lateral:** *Todos los proyectos* los muestra todos juntos; *Favoritos* y cada grupo filtran. Abajo están la carpeta de proyectos y **Configuración**.
-- **Favoritos:** la estrella de cada proyecto. Los favoritos salen siempre los primeros de la lista.
-- **Grupos:** el **+** junto a *Grupos* crea uno. Para meter o sacar un proyecto, abre su menú (**⋯** o clic derecho) → *Grupos…*; un proyecto puede estar en varios. Clic derecho o *⋯* en un grupo para renombrarlo o eliminarlo (eliminar un grupo no borra sus proyectos).
-- El menú de cada proyecto también tiene *Renombrar*, *Exportar en .zip* y *Eliminar*.
-- Se guardan en `.tinta-inicio.json`, dentro de la carpeta de proyectos, y se mantienen al renombrar o borrar proyectos. Los invitados no tienen acceso.
+### Visual mode
 
-### Modo Visual
+For writing as in Word or Google Docs without seeing LaTeX. When creating a project, choose **Visual** (it is remembered) and
+one of its templates: blank (*En blanco*), coursework (*Trabajo de clase*) or article (*Artículo*). In the editor, the
+**Visual | Código** switch next to the name changes the view at any time. It is a personal preference: one person can write
+in Visual while another uses Code.
 
-Para escribir como en Word o Google Docs sin ver LaTeX. Al crear un proyecto, elige **Visual** (se recuerda) y una de sus plantillas: *En blanco*, *Trabajo de clase* o *Artículo*. En el editor, el interruptor **Visual | Código** junto al nombre cambia de vista en cualquier momento; es una preferencia de cada persona: uno puede escribir en Visual y otro, a la vez, en Código.
+- **The page is the document.** What you write is saved right away as LaTeX in `main.tex`, the only source: there is no
+  other hidden format. The first line, `% !TINTA modo=visual`, makes it open in Visual.
+- **Toolbar:** undo and redo, style (normal text, Heading 1–3), bold, italic, underline, color, link, alignment, lists,
+  indentation, image, table, formula, chart, diagram, footnote, page break, comment and **Format** (*Formato*: font, size,
+  margins, line spacing and paper for the whole document). **Alt+F10** moves the focus to the toolbar, the arrow keys move
+  along it and Escape returns to the page.
+- **Shortcuts:** the ones from Word: **Ctrl+B/I/U**, **Ctrl+Alt+1/2/3** (headings) and **Ctrl+Alt+0** (normal),
+  **Ctrl+Shift+8/7** (lists), **Tab/Shift+Tab** (indent, or next cell in a table), **Ctrl+K** (link), **Ctrl+Enter** (page
+  break), **Shift+Enter** (line break), **Ctrl+Alt+M** (comment). And while typing: `# ` heading, `- ` list, `1. ` numbered
+  list, `> ` quote.
+- **Images:** use the button, paste or drag; they are uploaded to `figuras/`. The handle on the edge changes the width and
+  the caption is written below.
+- **Tables:** with a header row. When you are inside one, the toolbar shows *+ Fila*, *+ Col*, *− Fila*, *− Col* (add or
+  remove rows and columns) and the column's alignment.
+- **The PDF** is hidden to leave room for the page. **View PDF** (*Ver PDF*) compiles it and shows it to the side; the ×
+  hides it again. If there is a LaTeX error, a banner above the page offers *Autoreparar* (auto-repair) or *Ver en Código*
+  (view in Code).
+- **What the page cannot show** (an unusual package, a custom environment…) appears as a gray "LaTeX" block that is kept as
+  is; double-click to edit it. When you switch a document with such parts to Visual, Tinta warns you once.
+- **The AI assistant** also works in Visual: it edits the `.tex` and the page updates on its own.
+- **Read-only guests** see the page without the toolbar and cannot write.
 
-- **La hoja es el documento.** Lo que escribes se guarda al momento como LaTeX en `main.tex` (la única fuente: no hay otro formato escondido). La primera línea, `% !TINTA modo=visual`, hace que se abra en Visual.
-- **Barra de herramientas:** deshacer y rehacer, estilo (texto normal, Título 1–3), negrita, cursiva, subrayado, color, enlace, alineación, listas, sangría, imagen, tabla, fórmula, gráfica, diagrama, nota al pie, salto de página, comentario y **Formato** (fuente, tamaño, márgenes, interlineado y papel del documento entero). **Alt+F10** lleva el foco a la barra; las flechas se mueven por ella y Escape vuelve a la hoja.
-- **Atajos:** los de Word: **Ctrl+B/I/U**, **Ctrl+Alt+1/2/3** (títulos) y **Ctrl+Alt+0** (normal), **Ctrl+Mayús+8/7** (listas), **Tab/Mayús+Tab** (sangría, o celda siguiente en una tabla), **Ctrl+K** (enlace), **Ctrl+Enter** (salto de página), **Mayús+Enter** (salto de línea), **Ctrl+Alt+M** (comentario). Y al escribir: `# ` título, `- ` lista, `1. ` lista numerada, `> ` cita.
-- **Imágenes:** botón, pegar o arrastrar; se suben a `figuras/`. El tirador del borde cambia el ancho; el pie se escribe debajo.
-- **Tablas:** con cabecera; al estar dentro, la barra muestra *+ Fila*, *+ Col*, *− Fila*, *− Col* y la alineación de la columna.
-- **El PDF** va oculto para dejar sitio a la hoja: **Ver PDF** lo compila y lo muestra al lado; la × lo vuelve a ocultar. Si hubiera un error de LaTeX, una banda encima de la hoja ofrece *Autoreparar* o *Ver en Código*.
-- **Lo que la hoja no sabe mostrar** (un paquete raro, un entorno propio…) aparece como un bloque gris «LaTeX» que se conserva tal cual; doble clic para editarlo. Al pasar a Visual un documento con partes así, Tinta avisa una vez.
-- **El asistente de IA** sigue funcionando en Visual: edita el `.tex` y la hoja se actualiza sola.
-- **Invitados de solo lectura** ven la hoja sin barra y sin poder escribir.
+**Not in this version** (use Code mode instead): merged cells and long tables that split across pages, columns, headers and
+footers, configurable page numbering, bibliography with `.bib` and `\cite` (in Visual, references are written as a list),
+several files with `\input` (a Visual project is a single `main.tex`; an `\input` appears as a LaTeX block) and real
+pagination on the page (the PDF provides it). The font and size are chosen for the whole document in *Formato*, not for
+stretches of text.
 
-**Fuera de esta versión** (para eso, modo Código): celdas combinadas y tablas largas que parten página, columnas, encabezados y pies de página, numeración de páginas configurable, bibliografía con `.bib` y `\cite` (en Visual las referencias se escriben como lista), varios archivos con `\input` (un proyecto Visual es un solo `main.tex`; un `\input` se ve como bloque LaTeX) y paginación real en la hoja (la da el PDF). La fuente y el tamaño se eligen para todo el documento en *Formato*, no por tramos de texto.
+### In the editor
 
-### En el editor
-
-| Acción | Cómo |
+| Action | How |
 |---|---|
-| Compilar ya | **Ctrl/Cmd+S** o el botón *Compilar* (también compila solo, poco después de dejar de escribir) |
-| Ir del código al PDF | **Alt+Enter** (una vez). Con el botón de la diana encima del PDF, Tinta *sigue el cursor*: la parte del PDF de la línea donde escribes queda marcada en azul |
-| Eliminar un archivo o carpeta | Botón de papelera al pasar el ratón, o clic derecho → *Eliminar*. Va a la Papelera del sistema (se puede recuperar). No se puede borrar lo que alguien está editando |
-| Ir del PDF al código | **doble clic** en el PDF |
-| Ir a un error | clic en el error, en el panel de debajo del PDF. Los errores y advertencias del archivo abierto salen además **subrayados en el código**, con un punto en el margen; al pasar el ratón se ve el mensaje |
-| Cambiar el tamaño de los paneles | arrastra el borde entre archivos, código y PDF (doble clic: tamaño por defecto). El botón de la izquierda de la barra de herramientas oculta el panel de archivos. Se recuerda |
-| Nueva carpeta | botón de carpeta del panel *Archivos* (p. ej. `figuras`); queda como **destino** |
-| Elegir carpeta destino | clic en una carpeta: lo que crees o subas irá ahí (× para volver a la raíz) |
-| Nuevo archivo | botón ➕ del panel *Archivos* (se crea en la carpeta destino) |
-| Renombrar o mover | clic derecho en un archivo o carpeta → *Renombrar o mover…* y escribe la ruta nueva (p. ej. `capitulos/intro.tex`). No pisa nada: si ya existe, avisa |
-| Ir a un archivo | **Ctrl/Cmd+P** (o la lupa de la barra de herramientas): escribe parte del nombre y Enter |
-| Buscar en todo el proyecto | **Ctrl/Cmd+Mayús+F**: busca en todos los archivos de texto; Enter salta a la coincidencia. **Tab** cambia entre archivos y búsqueda |
-| Subir imágenes | botón ⬆ o arrastrarlas al panel *Archivos* (PNG, JPG, PDF, EPS); soltarlas **sobre una carpeta** las mete en ella |
-| Citar o referenciar | escribe `\ref{` o `\cite{` y elige de la lista (etiquetas `\label` del proyecto y entradas de los `.bib`) |
-| Moverse por el documento | panel *Esquema*: secciones en orden de lectura (sigue `\input`/`\include`); clic para saltar |
-| Contar palabras | encima del PDF, junto al número de páginas (cuenta el texto del PDF compilado) |
-| Ver el PDF en otra ventana | botón ↗ encima del PDF: lectura continua o **presentación** (una página a pantalla completa; ← → o clic para pasar, **P** cambia de modo, **F** pantalla completa). Se actualiza sola al compilar. Mientras está abierta, el editor oculta su vista previa y el código ocupa ese espacio (botón *PDF en otra ventana* arriba para verla igualmente); al cerrarla, vuelve |
-| Ocultar advertencias | *Ocultar advertencias* en el panel de debajo del PDF (los errores se siguen viendo; se recuerda) |
-| Acercar o alejar el PDF | **Ctrl/Cmd + rueda**, pellizco en el touchpad, **Ctrl/Cmd con + − 0** (con el puntero sobre el PDF) o el control de zoom de la barra. El zoom se centra en el puntero |
-| Buscar en el PDF | botón 🔍 encima del PDF o **Ctrl/Cmd+F** (fuera del código). No distingue mayúsculas ni tildes; **Enter** y **Mayús+Enter** pasan de una coincidencia a otra |
-| Copiar texto del PDF | selecciónalo con el ratón, como en cualquier visor |
-| Descargar el PDF | botón ⬇ encima del PDF |
-| Exportar el proyecto en `.zip` | **Exportar** en la barra superior, o *Exportar en .zip* en el menú ⋯ del proyecto en la portada |
-| Cambiar tu nombre visible | clic en tu avatar (arriba a la derecha) |
+| Compile now | **Ctrl/Cmd+S** or the *Compilar* button (it also compiles on its own shortly after you stop typing) |
+| Go from the code to the PDF | **Alt+Enter** (once). With the target button above the PDF, Tinta *follows the cursor*: the part of the PDF for the line you are writing is marked in blue |
+| Go from the PDF to the code | **double-click** the PDF |
+| Go to an error | click the error in the panel below the PDF. The open file's errors and warnings are also **underlined in the code**, with a dot in the margin; hover to see the message |
+| Hide warnings | *Ocultar advertencias* in the panel below the PDF (errors stay visible; it is remembered) |
+| Resize the panels | drag the border between files, code and PDF (double-click: default size). The button on the left of the toolbar hides the files panel. It is remembered |
+| New file | ➕ button in the *Archivos* panel (created in the target folder) |
+| New folder | folder button in the *Archivos* panel (e.g. `figuras`); it becomes the **target** |
+| Choose the target folder | click a folder: what you create or upload goes there (× to return to the root) |
+| Rename or move | right click a file or folder → *Renombrar o mover…* and type the new path (e.g. `capitulos/intro.tex`). It never overwrites: if the path exists, it tells you |
+| Delete a file or folder | trash button on hover, or right click → *Eliminar*. It goes to the system's Recycle Bin or Trash, so you can recover it. You cannot delete what someone is editing |
+| Go to a file | **Ctrl/Cmd+P** (or the magnifier in the toolbar): type part of the name and Enter |
+| Search the whole project | **Ctrl/Cmd+Shift+F**: searches every text file; Enter jumps to the match. **Tab** switches between files and search |
+| Upload images | ⬆ button, or drag them to the *Archivos* panel (PNG, JPG, PDF, EPS); dropping them **on a folder** puts them in it |
+| Cite or reference | type `\ref{` or `\cite{` and pick from the list (the project's `\label` tags and the entries in the `.bib` files) |
+| Move around the document | *Esquema* (outline) panel: sections in reading order (it follows `\input`/`\include`); click to jump |
+| Count words | above the PDF, next to the number of pages (counts the text of the compiled PDF) |
+| View the PDF in another window | ↗ button above the PDF: continuous reading or **presentation** (one full-screen page; ← → or click to move, **P** changes mode, **F** full screen). It updates on its own when compiling. While it is open, the editor hides its preview and the code takes that space (the *PDF en otra ventana* button at the top shows it anyway); closing it brings the preview back |
+| Zoom the PDF | **Ctrl/Cmd + wheel**, touchpad pinch, **Ctrl/Cmd with + − 0** (with the pointer over the PDF) or the zoom control in the bar. The zoom centers on the pointer |
+| Search the PDF | 🔍 button above the PDF or **Ctrl/Cmd+F** (outside the code). It ignores case and accents; **Enter** and **Shift+Enter** move between matches |
+| Copy text from the PDF | select it with the mouse, as in any viewer |
+| Download the PDF | ⬇ button above the PDF |
+| Export the project as `.zip` | **Export** (*Exportar*) in the top bar, or *Exportar en .zip* in the project's ⋯ menu on the home screen |
+| Change your visible name | click your avatar (top right) |
 
-También puedes renombrar o mover archivos en el Explorador o el Finder: Tinta detecta el cambio.
+You can also rename or move files in Explorer or Finder: Tinta detects the change.
 
-#### Más ayudas al escribir
+#### More writing help
 
-- **Autocompletado.** Al escribir un comando (`\sec…`) salen los habituales con una breve descripción; `\begin{` ofrece los entornos y escribe también su `\end{…}` y lo de dentro (una figura con su `\caption`, una tabla con `booktabs`…); y `\includegraphics{`, `\input{` o `\bibliography{` ofrecen los archivos del proyecto. **Tab** pasa de un hueco al siguiente; **Ctrl+Espacio** lo abre a mano.
-- **Pegar imágenes.** Pega una captura (Ctrl+V) o suelta una imagen sobre el código: se sube a `figuras/`, se inserta su `\includegraphics` y, si falta, se añade `graphicx`.
-- **Comentarios.** El botón del bocadillo (o **Ctrl+Alt+M**) deja una nota sobre la línea del cursor. Es una línea del propio documento, `% NOTA [autor · fecha]: texto`: LaTeX la ignora, la ven al instante todos los que editan y viaja con el archivo. El panel *Comentarios* las lista; ✓ la resuelve (la borra).
-- **Corrector ortográfico.** El botón *A✓* activa el corrector del sistema (el de Windows o macOS, en español). Subraya también algunos comandos de LaTeX: es el corrector del navegador, no uno hecho para LaTeX.
-- **Historial de versiones.** El botón del reloj muestra las copias del archivo abierto: Tinta guarda una al abrirlo y, mientras se edita, una cada 5 minutos como mucho (hasta 120 por archivo, en `.tinta/history` dentro del proyecto). Al elegir una se ve qué ha cambiado desde entonces y se puede restaurar (Ctrl+Z lo deshace). Solo para ti: los invitados no tienen acceso.
+- **Autocompletion.** Typing a command (`\sec…`) shows the common ones with a short description. `\begin{` offers the
+  environments and also writes the matching `\end{…}` and what goes inside (a figure with its `\caption`, a table with
+  `booktabs`…). `\includegraphics{`, `\input{` and `\bibliography{` offer the project's files. **Tab** moves to the next gap
+  and **Ctrl+Space** opens it by hand.
+- **Pasting images.** Paste a screenshot (Ctrl+V) or drop an image on the code: it is uploaded to `figuras/`, its
+  `\includegraphics` is inserted and `graphicx` is added if missing.
+- **Comments.** The speech bubble button (or **Ctrl+Alt+M**) leaves a note above the cursor's line. It is a line of the
+  document itself, `% NOTA [author · date]: text`: LaTeX ignores it, everyone editing sees it right away and it travels with
+  the file. The *Comentarios* panel lists them; ✓ resolves one (deletes it).
+- **Spell checker.** The *A✓* button turns on the system's checker (the Windows or macOS one, in Spanish). It also underlines
+  some LaTeX commands: it is the browser's checker, not one made for LaTeX.
+- **Version history.** The clock button shows the copies of the open file. Tinta saves one when you open it and, while it is
+  being edited, at most one every 5 minutes (up to 120 per file, in `.tinta/history` inside the project). Choose one to see
+  what has changed since then and restore it (Ctrl+Z undoes it). It is only for you: guests have no access.
 
-### Herramientas (barra encima del código)
+### Tools (bar above the code)
 
-Las tres insertan su resultado **en el cursor** del archivo `.tex` abierto y, si hace falta, añaden el `\usepackage` necesario al preámbulo del archivo principal.
+All three insert their result **at the cursor** of the open `.tex` file and, if needed, add the required `\usepackage` to the
+main file's preamble.
 
-- **∑ Fórmula.** Paleta de plantillas (fracciones, raíces, sumatorias, integrales, matrices, casos…), letras griegas, operadores, conjuntos y ejemplos completos. Se escribe en LaTeX con **vista previa al momento** (KaTeX) y se inserta en línea (`$…$`), centrada (`\[…\]`) o numerada (`equation` con `\label` para citarla). Si seleccionas una fórmula antes de abrirla, la carga para editarla. **Ctrl+Enter** inserta.
-- **▥ Gráfica.** Un «mini Power BI»: sube un **CSV/TSV, JSON, Excel (.xlsx) o Parquet** (se guarda en `datos/`), elige un molde (barras, barras horizontales, líneas, área, dispersión o pastel), qué columna va en el eje X y qué columnas son los valores, y si agrupar (sumar, promediar o contar por cada X) u ordenar. La vista previa se actualiza al momento. Se guarda en `figuras/<nombre>.tex` como **código PGFPlots** (vectorial, con la tipografía del documento) dentro de una figura con `\caption` y `\label`. Los CSV con `;` se leen con coma decimal (como los exporta Excel en español). Clic en un archivo de datos del panel *Archivos* abre la herramienta con él.
-- **◇ Diagrama.** Diagramas de flujo, secuencia, estados, clases, entidad-relación, Gantt, mapas mentales, líneas de tiempo… escritos con la sintaxis de [Mermaid](https://mermaid.js.org) y con vista previa al momento. Hay plantillas para empezar. Se guarda como `figuras/<nombre>.mmd` (el texto) y `figuras/<nombre>.png` (imagen a 3×, nítida al imprimir), y se inserta con `\includegraphics`. Para cambiarlo, haz clic en el `.mmd` en *Archivos*: al guardar se regenera el PNG y el documento no cambia.
+- **∑ Formula** (*Fórmula*). A palette of templates (fractions, roots, sums, integrals, matrices, cases…), Greek letters,
+  operators, sets and full examples. You write LaTeX with a **live preview** (KaTeX) and insert it inline (`$…$`), centered
+  (`\[…\]`) or numbered (`equation` with a `\label` to cite it). If you select a formula before opening it, it loads it for
+  editing. **Ctrl+Enter** inserts.
+- **▥ Chart** (*Gráfica*). A "mini Power BI": upload a **CSV/TSV, JSON, Excel (.xlsx) or Parquet** file (saved in `datos/`),
+  pick a type (bars, horizontal bars, lines, area, scatter or pie), the column for the X axis and the value columns, and
+  whether to group (sum, average or count per X) or sort. The preview updates right away. It is saved in
+  `figuras/<name>.tex` as **PGFPlots code** (vector, in the document's typeface) inside a figure with `\caption` and
+  `\label`. CSV files with `;` are read with a decimal comma (as Excel exports them in Spanish). Click a data file in the
+  *Archivos* panel to open the tool with it.
+- **◇ Diagram** (*Diagrama*). Flowcharts, sequence, state, class, entity-relationship, Gantt, mind maps, timelines… written
+  in [Mermaid](https://mermaid.js.org) syntax with a live preview, and templates to start from. It is saved as
+  `figuras/<name>.mmd` (the text) and `figuras/<name>.png` (a 3× image, sharp in print), and inserted with
+  `\includegraphics`. To change it, click the `.mmd` in *Archivos*: saving regenerates the PNG and the document stays the
+  same.
 
-Las librerías de estas herramientas (KaTeX, Mermaid, lectores de Excel y Parquet) solo se descargan cuando abres la herramienta, así que no hacen más lento el editor.
+The libraries behind these tools (KaTeX, Mermaid, the Excel and Parquet readers) are only loaded when you open the tool, so
+they do not slow down the editor.
 
-Fórmula y Diagrama tienen arriba una fila **Generar**: describes lo que quieres con palabras (p. ej. «fórmula general de la cuadrática» o «proceso de compra con decisión si hay stock») y el asistente escribe el código. Antes de mostrarlo se comprueba con KaTeX o con Mermaid; si tiene un error, se le pide al modelo que lo corrija una vez.
+Formula and Diagram have a **Generate** row (*Generar*) at the top: describe what you want in words (e.g. "the quadratic
+formula" or "purchase process with a decision if there is stock") and the assistant writes the code. It is checked with KaTeX
+or Mermaid before being shown; if it has an error, the model is asked to fix it once.
 
-### Asistente de IA
+### AI assistant
 
-Barra de chat bajo el código (solo en tu equipo; los invitados no la ven). Funciona como un colaborador más: lee el archivo abierto, la lista de archivos del proyecto y los errores de la última compilación, y edita el documento directamente.
+A chat bar below the code (only on your computer; guests do not see it). It works like one more collaborator: it reads the
+open file, the project's file list and the errors of the last compilation, and edits the document directly.
 
-- Pídele cosas como «cambia el título», «añade un resumen al inicio», «haz una tabla con estos datos» o «pon aquí la foto `tienda.png` que está en *figuras*». Lo nuevo se inserta donde está el cursor.
-- **Selección.** Si seleccionas un trozo antes de escribir, aparece arriba como «Selección» y el asistente modifica solo eso. La ✕ la descarta.
-- **Revisar antes de aplicar.** El ojo de la cabecera del asistente cambia el modo: activado, el asistente enseña los cambios (en rojo lo que quita, en verde lo que pone) y no toca el documento hasta que pulsas *Aplicar*; desactivado, los aplica directamente y *Ver los cambios* los muestra después.
-- Cada respuesta muestra cuántos cambios aplicó y en qué archivo, con **Deshacer** (y luego Rehacer). Solo deshace lo que hizo el asistente; lo que escribiste tú se queda. Si usa `\includegraphics`, `booktabs`, `amsmath`… y falta el paquete, añade el `\usepackage` al preámbulo y lo dice.
-- **Autoreparar.** Cuando la compilación tiene errores o advertencias, el panel de problemas muestra el botón *Autoreparar*. El asistente abre el archivo donde está el problema, lo corrige con cambios mínimos y Tinta recompila sola. Las advertencias que no conviene forzar (una caja un poco ancha, por ejemplo) solo las comenta.
-- **Ctrl+I** lleva al chat. **Enter** envía, **Mayús+Enter** hace salto de línea, **Esc** detiene la respuesta. La conversación de cada proyecto se guarda en este navegador; **+** empieza una nueva.
+- Ask it for things like "change the title", "add an abstract at the beginning", "make a table with this data" or "put the
+  photo `tienda.png` from *figuras* here". New content is inserted at the cursor.
+- **Selection.** If you select a passage before writing, it appears above as *Selección* and the assistant changes only that.
+  The ✕ discards it.
+- **Review before applying.** The eye in the assistant's header changes the mode. When on, the assistant shows the changes
+  (what it removes in red, what it adds in green) and does not touch the document until you click *Aplicar* (apply). When
+  off, it applies them directly and *Ver los cambios* shows them afterwards.
+- Each answer shows how many changes it applied and in which file, with **Undo** (*Deshacer*) and then Redo. It only undoes
+  what the assistant did; what you wrote stays. If it uses `\includegraphics`, `booktabs`, `amsmath`… and the package is
+  missing, it adds the `\usepackage` to the preamble and says so.
+- **Auto-repair** (*Autoreparar*). When a compilation has errors or warnings, the problems panel shows this button. The
+  assistant opens the file with the problem, fixes it with minimal changes and Tinta recompiles on its own. Warnings that
+  are better left alone (a slightly wide box, for example) are only commented on.
+- **Ctrl+I** goes to the chat. **Enter** sends, **Shift+Enter** adds a line break, **Esc** stops the answer. Each project's
+  conversation is saved in this browser; **+** starts a new one.
 
-Usa modelos **gratuitos de [OpenRouter](https://openrouter.ai)**. En la portada, **Configuración** (engranaje):
+It uses **free models from [OpenRouter](https://openrouter.ai)**. On the home screen, open **Settings** (*Configuración*, the
+gear):
 
-1. Tu nombre (el que ven los invitados).
-2. Tu API key de OpenRouter. Se guarda solo en tu equipo, en `ajustes.json` junto a `config.toml`, y nunca vuelve al navegador (solo se muestran sus últimos 4 caracteres).
-3. Los modelos que quieres usar, en orden. La lista solo muestra los gratuitos (precio 0). Si uno está saturado o llegó a su límite, Tinta pasa al siguiente y te lo indica; al final siempre prueba `openrouter/free`. *Probar* manda una pregunta corta para comprobar que la key y los modelos funcionan.
+1. Your name (the one guests see).
+2. Your OpenRouter API key. It is stored only on your computer, in `ajustes.json` next to `config.toml`, and never goes back
+   to the browser (only its last 4 characters are shown).
+3. The models you want to use, in order. The list only shows free ones (price 0). If one is overloaded or reached its limit,
+   Tinta moves on to the next and tells you; at the end it always tries `openrouter/free`. *Probar* (test) sends a short
+   question to check that the key and the models work.
 
-Los modelos gratuitos tienen límites de uso por día y a veces fallan o responden despacio. El texto del documento se envía a OpenRouter y al proveedor del modelo: no lo uses con documentos confidenciales.
+Free models have daily usage limits and sometimes fail or answer slowly. The document's text is sent to OpenRouter and to the
+model's provider: do not use it with confidential documents.
 
-#### Dictado por voz
+#### Voice dictation
 
-El botón 🎤 de la barra del asistente dicta en español con [Whistle](https://cactuscompute.com/blog/whistle), un modelo de voz a texto de 17 MB que corre en tu equipo (el audio no sale de él). Clic para empezar a hablar y clic otra vez para terminar (máximo 2 minutos). El texto aparece en la caja del chat para que lo revises antes de enviarlo.
+The 🎤 button in the assistant's bar takes dictation in Spanish with [Whistle](https://cactuscompute.com/blog/whistle), a
+17 MB speech-to-text model that runs on your computer (the audio never leaves it). Click to start talking and click again to
+finish (2 minutes at most). The text appears in the chat box so you can review it before sending.
 
-El modelo **solo se carga la primera vez que pulsas el micrófono** (tarda menos de 1 s) y **se descarga de la memoria al salir del proyecto**. Si dejas el proyecto abierto sin dictar, también se descarga a los 10 minutos. Cargado ocupa unos 45 MB.
+The model **is only loaded the first time you press the microphone** (it takes less than 1 s) and **is unloaded from memory
+when you leave the project**. If you leave the project open without dictating, it is also unloaded after 10 minutes. Loaded,
+it takes about 45 MB.
 
-No necesitas instalar nada: el motor de Whistle (1,5 MB, licencia Apache-2.0, ver `vendor/whistle`) va dentro de Tinta. El modelo (17 MB) se descarga de Hugging Face **la primera vez que dictas** y se guarda en la carpeta `whistle` junto a `config.toml`. Tinta comprueba su SHA-256 antes de usarlo. Si ya lo tienes porque instalaste el paquete de Python `cactus-needle`, lo reutiliza sin descargar. Funciona en Windows x64 y en macOS (Apple Silicon e Intel; la primera vez macOS pide permiso para el micrófono). En Linux el botón no aparece.
+There is nothing to install: the Whistle engine (1.5 MB, Apache-2.0 license, see `vendor/whistle`) is inside Tinta. The model
+(17 MB) is downloaded from Hugging Face **the first time you dictate** and saved in the `whistle` folder next to
+`config.toml`. Tinta checks its SHA-256 before using it. If you already have it because you installed the `cactus-needle`
+Python package, it is reused without downloading. It works on Windows x64 and macOS (Apple Silicon and Intel; the first time,
+macOS asks for permission to use the microphone). On Linux the button does not appear.
 
-### Velocidad de compilación
+### Compilation speed
 
-Para que recompilar sea rápido, Tinta usa dos atajos en su copia aislada (nunca toca tus archivos):
+To recompile quickly, Tinta uses two shortcuts in its isolated copy (it never touches your files):
 
-- **Imágenes PNG.** Al generar el PDF, el compilador volvía a comprimir cada PNG en cada compilación (una foto de 2 MB costaba unos 2,5 s). Ahora Tinta convierte cada PNG a PDF una sola vez y solo lo repite si la imagen cambia. Se ve igual, pero el PDF final puede pesar un poco más (en una prueba, 2,4 MB en vez de 2,1 MB). Los PNG entrelazados o con transparencia de tipo `tRNS` no se convierten. Si el proyecto tiene uno de esos, o trae su propio `graphics.cfg`, todas las imágenes se usan tal cual.
-- **Pasadas de LaTeX.** Tinta reutiliza los `.aux`, `.toc`, etc. de la última compilación correcta, de modo que normalmente basta una pasada en vez de dos. Esos archivos pasan la misma comprobación de seguridad que tu código. Si con ellos la compilación falla, Tinta repite sin ellos, así que el resultado es el mismo que sin el atajo.
+- **PNG images.** When generating the PDF, the compiler recompressed every PNG on every compilation (a 2 MB photo cost about
+  2.5 s). Tinta now converts each PNG to PDF once and only repeats it if the image changes. It looks the same, but the final
+  PDF can be slightly larger (in one test, 2.4 MB instead of 2.1 MB). Interlaced PNGs or those with `tRNS` transparency are
+  not converted. If the project has one of those, or brings its own `graphics.cfg`, all images are used as they are.
+- **LaTeX passes.** Tinta reuses the `.aux`, `.toc`, etc. from the last successful compilation, so one pass is usually enough
+  instead of two. Those files go through the same security check as your code. If compilation fails with them, Tinta repeats
+  it without them, so the result is the same as without the shortcut.
 
-En un documento de 4 páginas con una foto de 2,2 MB, recompilar bajó de unos 3,8 s a 0,9 s.
+In a 4-page document with a 2.2 MB photo, recompiling went from about 3.8 s to 0.9 s.
 
+### Paper library
 
-### Biblioteca de papers
+On the home screen, **Library** (*Biblioteca*) keeps the papers you are interested in, separate from your projects:
 
-En la portada, **Biblioteca** guarda los papers que te interesan, separados de tus proyectos:
+- **Add paper** (*Añadir paper*): choose or drag the PDF and write its title (filled in on its own if the PDF's data has it)
+  and topic. The URL and the citation are optional. Topics appear as tags for filtering, and you can search by title.
+- **Translate to Spanish** (*Traducir al español*): translates the paper on your computer, without internet and without the
+  text leaving it. The first time, it downloads the translator (about 370 MB, only once) and checks its SHA-256. A 15-page
+  paper takes around 1.5 minutes. The translation continues even if you close the window and, if interrupted, resumes where
+  it left off.
+- **Side by side** (*Lado a lado*): the original on the left and the translation on the right, with synchronized scrolling.
+  You can also view just one of them. *Aparte* opens only the translation in another window, to put it on another screen.
+- The translation is saved as a second PDF, which you can download from the ⋯ menu along with the original.
 
-- **Añadir paper:** eliges o arrastras el PDF y escribes el título (si el PDF lo trae en sus datos, se rellena solo) y el tema. La URL y la cita son opcionales. Los temas salen como etiquetas para filtrar, y puedes buscar por título.
-- **Traducir al español:** traduce el paper en tu equipo, sin internet y sin que el texto salga de tu ordenador. La primera vez descarga el traductor (unos 370 MB, una sola vez) y comprueba su SHA-256. Un paper de 15 páginas tarda alrededor de 1,5 minutos. La traducción sigue aunque cierres la ventana y, si se corta, continúa donde se quedó.
-- **Lado a lado:** el original a la izquierda y la traducción a la derecha, con el desplazamiento sincronizado. También puedes ver solo uno de los dos. **Aparte** abre solo la traducción en otra ventana, para ponerla en otra pantalla.
-- La traducción se guarda como un segundo PDF, que puedes descargar desde el menú ⋯ junto con el original.
+**What is not translated:** figures, formulas, tables of numbers and the bibliography (from "References" on) stay as in the
+original. If translating a sentence loses a symbol, number or reference (`[27]`, `√dk`, `α = 0.6`…), that sentence stays in
+English: that is better than a translation that changes the formula.
 
-**Qué no se traduce:** figuras, fórmulas, tablas de números y la bibliografía (desde «References») se quedan como en el original. Si al traducir una frase se pierde algún símbolo, número o referencia (`[27]`, `√dk`, `α = 0.6`…), esa frase se queda en inglés: es preferible a una traducción que cambie la fórmula.
+Papers are saved in the hidden `.biblioteca` folder inside your projects folder. Nothing in the library is visible through
+invitation links.
 
-Los papers se guardan en la carpeta oculta `.biblioteca` dentro de tu carpeta de proyectos. Nada de la biblioteca se ve desde los enlaces de invitación.
+### Cloud backup
 
-### Respaldo en la nube
+On the home screen, **Cloud** (*Nube*) copies your projects to storage of your own (a bucket or a WebDAV folder) so you have
+a copy outside your computer and, if you want, bring in changes made on another one. Tinta does not offer storage: the
+service and the account are yours.
 
-En la portada, **Nube** copia tus proyectos a un almacenamiento tuyo (un bucket o una carpeta WebDAV) para tener una copia fuera del equipo y, si quieres, traer los cambios hechos desde otro ordenador. Tinta no ofrece almacenamiento propio: el servicio y la cuenta son tuyos.
+**Providers.** Choose one, fill in the form and click *Probar* (test). Each one links to its guide on where to get the keys:
 
-**Proveedores.** Eliges uno, rellenas el formulario y pulsas *Probar*. Cada uno enlaza su guía de «¿Dónde consigo las claves?»:
-
-| Proveedor | Tipo | Dónde se consiguen las claves |
+| Provider | Type | Where to get the keys |
 |---|---|---|
 | Backblaze B2 | S3 | <https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys> |
 | Cloudflare R2 | S3 | <https://developers.cloudflare.com/r2/api/tokens/> |
 | Amazon S3 | S3 | <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html> |
 | Wasabi | S3 | <https://docs.wasabi.com/docs/creating-a-new-access-key> |
-| Otro S3 (MinIO…) | S3 | endpoint, región (opcional), bucket y claves de tu servidor |
+| Other S3 (MinIO…) | S3 | your server's endpoint, region (optional), bucket and keys |
 | Koofr | WebDAV | <https://koofr.eu/help/koofr_with_webdav/> |
 | Nextcloud | WebDAV | <https://docs.nextcloud.com/server/latest/user_manual/en/files/access_webdav.html> |
-| Otro WebDAV | WebDAV | URL de la carpeta, usuario y contraseña de tu servidor |
+| Other WebDAV | WebDAV | folder URL, user and password of your server |
 
-Solo se admite HTTPS (y `http://localhost` o `http://127.0.0.1` para pruebas). En WebDAV usa una **contraseña de aplicación**, no la de tu cuenta.
+Only HTTPS is accepted (plus `http://localhost` or `http://127.0.0.1` for testing). For WebDAV, use an **app password**, not
+your account's.
 
-> **Backblaze B2:** crea una *application key* limitada a **un solo bucket** y úsala en Tinta. No uses la *master application key*: si se filtrara, daría acceso a toda tu cuenta, mientras que la clave de un bucket solo da acceso a ese.
+> **Backblaze B2:** create an *application key* limited to **a single bucket** and use that one in Tinta. Do not use the
+> *master application key*: if it leaked, it would give access to your whole account, while a bucket key only gives access to
+> that bucket.
 
-**Varios destinos y el principal.** Puedes configurar más de un destino; Tinta sube a todos. Uno es el **principal**: es el que se lee para traer cambios, detectar borrados y unir versiones. Los demás reciben lo mismo como copia adicional, y uno que estuvo caído se pone al día en el siguiente respaldo. Puedes cambiar de principal cuando quieras.
+**Several destinations and the primary one.** You can set up more than one destination, and Tinta uploads to all of them. One
+is the **primary**: it is the one read to bring in changes, detect deletions and merge versions. The others receive the same
+as an additional copy, and one that was down catches up on the next backup. You can change the primary whenever you want.
 
-**Cuándo se respalda.**
+**When it backs up.**
 
-- **Al guardar:** sube tras 60 s sin guardados, como máximo una vez por minuto.
-- **Cada N minutos:** 5, 15, 30 o 60.
-- **Solo manual:** únicamente con **Respaldar ahora**.
-- Además, al arrancar Tinta y, con *Sincronizar* activo, al abrir un proyecto. Sin red se reintenta con espera creciente y el destino queda como «pendiente».
-- Cada proyecto tiene la casilla *No respaldar este proyecto* (solo afecta a este equipo).
+- **On save** (*Al guardar*): uploads after 60 s without saves, at most once a minute.
+- **Every N minutes:** 5, 15, 30 or 60.
+- **Manual only** (*Solo manual*): only with **Back up now** (*Respaldar ahora*).
+- Also when Tinta starts and, with sync on, when you open a project. Without a network it retries with increasing waits and
+  the destination is shown as "pending" (*Pendiente*).
+- Each project has a "Do not back up this project" checkbox (*No respaldar este proyecto*), which only affects this computer.
 
-**Sincronizar.** Si lo activas, antes de subir Tinta trae los cambios que otro equipo subió al destino principal y los une con los tuyos (a tres bandas, por líneas). Los proyectos que existen en la nube y no en este equipo se descargan solos. Con *Sincronizar* desactivado, Tinta solo sube.
+**Sync** (*Sincronizar*). If you turn it on, before uploading Tinta brings in the changes another computer uploaded to the
+primary destination and merges them with yours (three-way, by lines). Projects that exist in the cloud but not on this
+computer are downloaded on their own. With sync off, Tinta only uploads.
 
-**Conflictos.** Si tú y otro equipo cambiasteis las mismas líneas de un archivo (o un archivo binario distinto, o uno borrado en un lado y cambiado en el otro), Tinta **no sobrescribe nada**: el proyecto queda marcado con un aviso (también en el editor) y deja de subir hasta que lo resuelvas. La vista de conflictos muestra cada trozo en disputa con tu versión y la de la nube, y por cada uno eliges **Usar la mía**, **Usar la de la nube** o **Las dos**. En un archivo binario, *Las dos* guarda la de la nube como una copia con otro nombre. Si algo cambió mientras decidías, Tinta te pide revisar de nuevo antes de aplicar.
+**Conflicts.** If you and another computer changed the same lines of a file (or have a different binary file, or one deleted
+on one side and changed on the other), Tinta **overwrites nothing**: the project is marked with a notice (also in the editor)
+and stops uploading until you resolve it. The conflict view shows each disputed piece with your version and the cloud's, and
+for each one you choose **Use mine** (*Usar la mía*), **Use the cloud's** (*Usar la de la nube*) or **Both** (*Las dos*). For
+a binary file, *Las dos* saves the cloud's version as a copy with another name. If something changed while you were deciding,
+Tinta asks you to review it again before applying.
 
-**Borrar un proyecto.** Al eliminarlo desde la portada, si está respaldado aparece la casilla **Borrarlo también de la nube**. Si la marcas, el proyecto se marca como borrado en los destinos y los demás equipos, en su siguiente sincronización, lo mueven a su Papelera si no tenían cambios sin subir; si los tenían, **no lo tocan**, dejan de sincronizarlo y muestran un aviso. Si no la marcas, la copia en la nube se queda. En los dos casos, los commits y archivos del proyecto **siguen en la nube** hasta que los borres a mano desde tu proveedor (la carpeta `tinta/proyectos/<proyecto>/`; los objetos de `tinta/objetos/` pueden compartirse con otros proyectos): la limpieza automática solo actúa sobre los proyectos que siguen subiendo. Si un proyecto está abierto en el editor cuando llega la marca de borrado, no se mueve a la Papelera: se conserva con el aviso, como si tuviera cambios sin subir.
+**Deleting a project.** When you delete a backed-up project from the home screen, a **Delete it from the cloud too** checkbox
+(*Borrarlo también de la nube*) appears.
 
-**Renombrar un proyecto.** El nombre nuevo viaja con los commits siguientes (lo verás en la lista de proyectos de la nube), pero los demás equipos **conservan su nombre de carpeta**: el proyecto se reconoce por su id, no por el nombre. La casilla *No respaldar* sigue al proyecto renombrado.
+- If you check it, the project is marked as deleted in the destinations. On their next sync, the other computers move it to
+  their Recycle Bin or Trash if they had no changes left to upload. If they had some, they **do not touch it**, stop syncing
+  it and show a notice.
+- If you do not check it, the copy in the cloud stays.
+- In both cases, the project's commits and files **stay in the cloud** until you delete them by hand from your provider (the
+  `tinta/proyectos/<project>/` folder; the objects in `tinta/objetos/` may be shared with other projects). Automatic cleanup
+  only acts on projects that are still uploading.
+- If a project is open in the editor when the deletion mark arrives, it is not moved to the Trash: it is kept with the
+  notice, as if it had changes left to upload.
 
-**Qué se sube y qué no.**
+**Renaming a project.** The new name travels with the following commits (you will see it in the list of cloud projects), but
+the other computers **keep their folder name**: the project is recognized by its id, not by its name. The "Do not back up"
+checkbox follows the renamed project.
 
-- Se sube todo el contenido del proyecto (fuentes, imágenes, bibliografía…), archivo por archivo; un archivo idéntico se sube una sola vez.
-- No se sube nada oculto (lo que empieza por `.`): ni `.tinta/` (historial, estado local y salida de compilación) ni `.biblioteca/`. **La excepción** es el último PDF compilado, que viaja con el respaldo (hasta 100 MB) para poder verlo sin compilar, por ejemplo desde el móvil. Al traer cambios, Tinta **no** escribe ese PDF en tu disco: compilas el tuyo.
-- Los archivos o carpetas cuyo nombre no es admitido no se respaldan; Tinta los lista en la tarjeta del proyecto para que los renombres.
+**What is uploaded and what is not.**
 
-**Seguridad de lo subido.** Las credenciales se guardan en tu equipo, en el archivo `nube.json` junto a los demás ajustes de Tinta (con permisos privados), y nunca se muestran enteras: la interfaz solo enseña los últimos 4 caracteres. **Tinta no cifra lo que sube**: los archivos y el PDF quedan en el almacenamiento tal cual, y su protección depende de tu proveedor y de tus claves (cifrado en reposo del servicio, acceso restringido al bucket). No los subas a un destino en el que no confíes.
+- All the project's content is uploaded (sources, images, bibliography…), file by file; an identical file is uploaded once.
+- Nothing hidden is uploaded (names starting with `.`): neither `.tinta/` (history, local state and compilation output) nor
+  `.biblioteca/`. **The exception** is the last compiled PDF, which travels with the backup (up to 100 MB) so it can be
+  viewed without compiling, for example from your phone. When bringing in changes, Tinta does **not** write that PDF to your
+  disk: you compile your own.
+- Files or folders whose name is not allowed are not backed up; Tinta lists them on the project's card so you can rename them.
 
-#### Formato en la nube
+**Security of what is uploaded.** Credentials are stored on your computer, in the `nube.json` file next to Tinta's other
+settings (with private permissions), and are never shown in full: the interface only shows the last 4 characters. **Tinta
+does not encrypt what it uploads**: the files and the PDF are stored as they are, and their protection depends on your
+provider and your keys (the service's encryption at rest, restricted access to the bucket). Do not upload them to a
+destination you do not trust.
 
-Este apartado describe lo que Tinta escribe en el destino, para que otro cliente (por ejemplo, una app móvil) pueda leerlo. Todo vive bajo el prefijo `tinta/`, tanto en un bucket S3 como en una carpeta WebDAV:
+If you want to write another client, see [Cloud storage format](#cloud-storage-format).
+
+### Appearance
+
+On the home screen, **Settings → Appearance** (*Configuración → Apariencia*): theme (system, light or dark), code font size
+and dark PDF (*PDF en oscuro*, which inverts the PDF's colors on screen when the theme is dark; the file does not change). It
+is saved in the browser and applied right away.
+
+### Configuration
+
+`tinta config` tells you where the file is (on Windows, `%APPDATA%\Tinta\config\config.toml`; on macOS, inside
+`~/Library/Application Support/`). All keys are optional:
+
+```toml
+dir = "D:/Documentos/Latex"   # root folder of the projects
+port = 4646                   # local port
+compile_timeout_secs = 60     # maximum compilation time; after that, Tectonic is killed
+max_upload_mb = 20            # maximum size of an uploaded or edited file
+tex_check = true              # security check of the code before compiling (see below)
+```
+
+The order of priority is:
+
+1. `--dir` and `--port` on the command line.
+2. The `TINTA_DIR` and `TINTA_PORT` environment variables, which also work for the desktop app.
+3. The configuration file.
+
+## Inviting someone
+
+1. Open the project, click **Invite** (*Invitar*), choose the **link's permissions** and click **Create invitation link**
+   (*Crear enlace de invitación*). Tinta opens a Cloudflare tunnel (it takes a few seconds) and gives you a link like
+   `https://random-words.trycloudflare.com/join/…`.
+2. Send it to the other person through a private channel. They do not need to install anything: they open it in their browser,
+   type their name and go straight into the project.
+3. In the same window you see the active links and who came in with each one. You can **change their permissions** (applied
+   instantly, even to someone already inside), **Revoke** (*Revocar*) each link or **Close tunnel** (*Cerrar túnel*). Anyone
+   inside is disconnected at once and sees the notice "The session ended" (*La sesión terminó*).
+
+There are three permission levels:
+
+| Permission | What the guest can do |
+|---|---|
+| **View only** (*Solo ver*) | See the code and the PDF. They cannot write, upload, delete or compile (the server rejects their changes even if they try to send them). |
+| **Editor** | View, edit, upload images and compile. This is the default level. |
+| **Full** (*Completo*) | The same as editor, plus **Clone** (*Clonar*): download a copy of the project as `.zip`, which they can import into their own Tinta or into Overleaf. |
+
+Each new link is different. The guest can only access **that project**: they cannot see your other projects, create projects,
+invite others or touch the tunnel. What they write is saved on your disk.
+
+### Joining from the Tinta app
+
+A guest with the desktop app can join without going through the browser: on the home screen, click **Join** (*Unirse*), paste
+the invitation link and type the name to join with. The project opens in a Tinta window and, if the link has **Full**
+permission, **Clone** copies the project straight into their projects (with another name if they already have one with that
+name) and offers to open it. The same link still works in the browser for anyone without the app.
+
+That window only opens Tinta invitation links (`https://….trycloudflare.com/join/…`) and does not leave that page: any other
+link opens in the browser.
+
+## Security
+
+What has been done:
+
+- **Only `127.0.0.1`.** The server does not listen on the local network. From outside, the only way in is the Cloudflare
+  tunnel, and only while it is open.
+- **Local versus guest, by socket and not by headers.** Tinta opens two ports, both on `127.0.0.1`: yours and another, random
+  one, that only `cloudflared` connects to. Whether a request comes from a guest is decided by the port it arrives on, not by
+  a header that could be forged. In addition:
+  - on your port, `Host` (against *DNS rebinding*) and `Origin` (against CSRF and WebSocket connections from other sites) are
+    checked;
+  - on the tunnel's port, the tunnel's `Host` and `Origin` are required.
+- **Invitation tokens.** They are 256 bits from the operating system's random generator, and only their SHA-256 hash is kept
+  in memory. The token is exchanged once for a `__Host-`, `HttpOnly`, `Secure` and `SameSite=Lax` session cookie and
+  disappears from the address bar. Each session is only valid for the invited project: there is an allowlist of routes per
+  project.
+- **Immediate revocation.** Revoking a link or closing the tunnel invalidates the sessions and closes the open WebSockets.
+- **`cloudflared` is not left orphaned.** It is killed when the tunnel closes or with Ctrl+C. On Windows it also runs inside a
+  *Job Object*, so it dies even if Tinta closes abruptly.
+- **Paths.**
+  - All names are validated: no `..`, absolute paths, hidden files, odd characters or reserved Windows names.
+  - Paths are canonicalized and checked to stay inside the project, also through symbolic links and *junctions*.
+  - Hidden files and the internal `.tinta` folder are not accessible.
+  - Uploading a file never overwrites an existing one without explicit confirmation.
+- **Isolated compilation.**
+  - Tectonic runs with `--untrusted` (no `\write18` or shell escape).
+  - It compiles a **copy of the project** in the system's temporary folder, without symbolic links or hidden files.
+  - Only one compilation at a time per project, with a maximum time.
+- **Limits.** There is a maximum upload size, a maximum editable document size and a maximum compilation time.
+- **Headers.** CSP, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `nosniff` are sent. The CSP only allows
+  Tinta's own scripts. It includes `'wasm-unsafe-eval'`, which allows compiling WebAssembly (the Parquet decompressors, which
+  are inside Tinta itself) but still forbids JavaScript `eval`.
+
+### Known limitations
+
+- **TeX can read files outside the project, and Tectonic does not prevent it.** This was checked with Tectonic 0.17: even with
+  `--untrusted`, `\input{../../secreto}` or an absolute path work. Tinta mitigates it in two ways:
+  1. **It compiles an isolated copy**, so relative paths do not reach your real project.
+  2. **It analyzes the code before compiling** (`tex_check`):
+     - It requires `\input`, `\include`, `\includegraphics`, `\usepackage`, `\bibliography`, `\import`, `\lstinputlisting`
+       and similar commands to have a literal relative path without `..`.
+     - It rejects any absolute path (`/…`, `C:\…`, `~/…`).
+     - It prevents `\input`, `\include`, `\lstinputlisting`, table readers and similar commands from reading **binary files**
+       (`.png`, `.pdf`, `.zip`…): those files are not analyzed, so TeX text hidden inside them could get around the filter.
+       Using them as an image (`\includegraphics`) is still allowed.
+     - Diagram sources (`.mmd`) are not copied to the compilation: TeX only sees the `.png`.
+     - It forbids the primitives that can read files or build command names dynamically: `\openin`, `\read`, `\csname`,
+       `\catcode`, `\scantokens`, `^^`, `\ExplSyntaxOn`, `\directlua`, etc.
+     - **Journal templates.** Official classes and styles (`sn-jnl.cls`, `sn-nature.bst`, `elsarticle.cls`…) use `\csname`
+       and `\catcode`, so they are blocked. If you are the local user, the problems panel shows **Trust …** (*Confiar en …*):
+       Tinta saves the file's SHA-256 in `.tinta/confianza.json` (guests cannot touch that folder) and stops analyzing it as
+       long as its content does not change. If it changes, for example because a guest edits it or uploads another with the
+       same name, it is analyzed again. Only support files can be accepted (`.cls`, `.sty`, `.bst`, `.clo`, `.cfg`, `.def`,
+       `.bbx`, `.cbx`, `.lbx`, `.dbx`), never a `.tex`.
+
+  Even so, **TeX is a Turing-complete language** and a static filter cannot guarantee that there is no way around it. So only
+  invite people you trust. The specific risk is that a malicious guest gets the PDF to include the content of a file on your
+  disk that your user can read.
+
+  If you turn off `tex_check` (for example, to use packages that need it), that risk increases.
+- **The link gives access to anyone who has it** until you revoke it: there is no additional password. Send it through a
+  private channel.
+- **The tunnel is run by Cloudflare.** Traffic is encrypted (HTTPS) up to Cloudflare, which terminates it and forwards it to
+  your computer, so Cloudflare can technically see it. `trycloudflare.com` URLs are random, but they are not secret from
+  Cloudflare.
+- **macOS:** if Tinta dies abruptly (not with Ctrl+C, but for example with `kill -9`), `cloudflared` could stay alive until
+  you close it. Your links would still not work, because sessions live in Tinta's memory, but the tunnel would stay open
+  towards an empty port.
+- **Disk sync:**
+  - Between reading and writing a file there is a tiny window (milliseconds) in which an external change could be merged in
+    the next cycle instead of the current one. No text is lost, because the merge is three-way, but the order may vary.
+  - If you delete from the disk a file that someone has open, Tinta creates it again with the editor's content the next time
+    someone writes in it.
+  - For very large files, computing the differences has a maximum time. If it is exceeded, the change is applied in coarser
+    blocks (correct, but less fine-grained when merging with what is being typed).
+- **Library:** the translation is automatic and can be wrong, especially with proper names and short titles. The translated
+  text is written in Times (or Helvetica) in the original paragraph's box, with smaller type if it does not fit: bold, italics
+  and the typeface of inline formulas are not kept. Footnotes with formulas may come out scrambled. Scanned PDFs (without
+  selectable text) cannot be translated.
+- **SyncTeX** uses the last compilation: if you have just typed and it has not recompiled yet, the jump may be a few lines off.
+
+## Architecture
+
+- **Backend:** Rust (`axum`, `tokio`).
+  - Collaborative documents with the `yrs` CRDT, which the browser connects to through the `y-websocket` protocol.
+  - `notify` watches the disk. External changes are turned into CRDT operations with `similar`, using a three-way merge
+    against the last saved state.
+  - Tectonic and `cloudflared` run as child processes. Dictation (Whistle) and the library's translator (ONNX Runtime with
+    `ort`, loaded dynamically) run in separate processes of the executable itself that only live while they are used.
+- **Desktop app** (`desktop/`): Tauri 2. It starts the same server inside the process and shows it in a window with the
+  system's WebView. The window can only navigate to `127.0.0.1` (external links open in your browser) and receives no Tauri
+  permissions.
+- **Android app** (`mobile/`): Tauri 2, ARM64 only.
+- **Cloud backup** (`src/cloud/`): `format.rs` (data format, project snapshot and local state), `engine.rs` (upload, merge and
+  deletions per project), `fold.rs` and `merge.rs` (merging heads, and three versions by lines), `s3.rs` (S3 with SigV4
+  signing over `sha2`, without an SDK), `webdav.rs`, `config.rs` (destinations and schedule) and `scheduler.rs` (triggers and
+  retries). The API is in `src/server/cloud_api.rs` (only on the local router) and the interface in `web/src/cloud/`.
+- **Frontend:** TypeScript without a framework (CodeMirror 6, Yjs, `y-codemirror.next`, PDF.js; and, loaded only when used,
+  KaTeX, Mermaid, `read-excel-file`, `hyparquet` and `pdf-lib`), bundled with esbuild and embedded in the binary with
+  `rust-embed`.
+- **Tests:** `cargo test` covers the API routes, guest tokens and sessions, path traversal, the LaTeX filter, disk sync
+  (typing while the file changes on disk without losing text), compilation and SyncTeX. Tests that need Tectonic are skipped
+  if it is not installed.
+
+### Cloud storage format
+
+This section describes what Tinta writes to the destination, so that another client (for example, a mobile app) can read it.
+
+<details>
+<summary><b>Show the full format</b></summary>
+
+Everything lives under the `tinta/` prefix, both in an S3 bucket and in a WebDAV folder:
 
 ```
 tinta/formato.json                          {"version":1}
-tinta/objetos/<sha256>                      contenido de un archivo (o del PDF), tal cual
-tinta/proyectos/<proyecto>/<commit>.json    un commit: el estado completo del proyecto
-tinta/proyectos/<proyecto>/borrado.json     marca de proyecto borrado a propósito
+tinta/objetos/<sha256>                      content of a file (or of the PDF), as is
+tinta/proyectos/<project>/<commit>.json     a commit: the project's full state
+tinta/proyectos/<project>/borrado.json      mark of a project deleted on purpose
 ```
 
-- `<sha256>` es el SHA-256 del contenido en hexadecimal minúscula (64 caracteres). Un objeto es inmutable: **comprueba siempre la huella de lo que descargas**.
-- `<proyecto>` es un id estable de 16 caracteres hexadecimales (no el nombre de la carpeta, que puede cambiar).
-- `formato.json` indica la versión del formato (hoy `1`). Tinta lo lee en cada sincronización y limpieza: si no existe, lo escribe (`{"version":1}`) antes de su primera escritura en ese destino; si su `version` es mayor que la que entiende, o el archivo está dañado, **no escribe ni borra nada** en ese destino y avisa (*Este destino usa un formato más nuevo de Tinta; actualiza la aplicación*); nunca lo sobrescribe. Otro cliente debe hacer lo mismo: si no existe, supón la versión 1; si es mayor que la que entiendes, no escribas.
-- Los ids de commit, de proyecto y de dispositivo solo usan `0-9`, `a-z` y `-`.
+- `<sha256>` is the SHA-256 of the content in lowercase hexadecimal (64 characters). An object is immutable: **always check
+  the hash of what you download**.
+- `<project>` is a stable id of 16 hexadecimal characters (not the folder's name, which can change).
+- `formato.json` gives the format's version (currently `1`). Tinta reads it on every sync and cleanup. If it does not exist,
+  Tinta writes it (`{"version":1}`) before its first write to that destination. If its `version` is higher than the one it
+  understands, or the file is damaged, it **writes and deletes nothing** in that destination and warns you (*Este destino usa
+  un formato más nuevo de Tinta; actualiza la aplicación*); it never overwrites it. Another client must do the same: if it
+  does not exist, assume version 1; if it is higher than the one you understand, do not write.
+- Commit, project and device ids only use `0-9`, `a-z` and `-`.
 
-**Commit** (`<commit>.json`, nunca se sobrescribe). El id es `<time en 10 dígitos>-<dispositivo>-<8 hex>`:
+**Commit** (`<commit>.json`, never overwritten). The id is `<time in 10 digits>-<device>-<8 hex>`:
 
 ```json
 {
@@ -344,10 +710,13 @@ tinta/proyectos/<proyecto>/borrado.json     marca de proyecto borrado a propósi
 }
 ```
 
-- `parents`: ids de los commits de los que parte (vacío en el primero; dos en una unión).
-- `time`: segundos UNIX. `name`: nombre del proyecto al subir. `device` / `device_name`: id y nombre legible del equipo.
-- `files`: **todos** los archivos del proyecto, por ruta relativa con `/` (sin `..`, sin partes ocultas). Cada valor es un **FileRef**, `{ "sha256", "size" }`, y su contenido es `tinta/objetos/<sha256>`.
-- `pdf` es opcional (los commits antiguos no lo llevan): `path` es solo el nombre (`<principal>.pdf`, sin carpetas) y el contenido es el objeto `tinta/objetos/<sha256>`. No es un archivo del proyecto: no aparece en `files`.
+- `parents`: ids of the commits it starts from (empty in the first one; two in a merge).
+- `time`: UNIX seconds. `name`: the project's name when uploading. `device` / `device_name`: the computer's id and readable
+  name.
+- `files`: **all** the project's files, by relative path with `/` (no `..`, no hidden parts). Each value is a **FileRef**,
+  `{ "sha256", "size" }`, and its content is `tinta/objetos/<sha256>`.
+- `pdf` is optional (old commits do not have it): `path` is only the name (`<main>.pdf`, without folders) and the content is
+  the object `tinta/objetos/<sha256>`. It is not a project file: it does not appear in `files`.
 
 **Deleted** (`borrado.json`):
 
@@ -355,128 +724,68 @@ tinta/proyectos/<proyecto>/borrado.json     marca de proyecto borrado a propósi
 { "time": 1763650000, "device": "pc-ana", "device_name": "PC de Ana", "last_commit": "1763640000-pc-ana-3fa9c21b" }
 ```
 
-`last_commit` (puede ser `null`) es la última versión que ese equipo tenía respaldada. Si existe `borrado.json`, el proyecto está borrado: un cliente de lectura no debería listarlo.
+`last_commit` (can be `null`) is the last version that computer had backed up. If `borrado.json` exists, the project is
+deleted: a read-only client should not list it.
 
-**Cabezas y unión.** Para saber cuál es la versión actual de un proyecto, lista `tinta/proyectos/<proyecto>/`, lee los `*.json` que no sean `borrado.json` y quédate con las **cabezas**: los commits que no figuran en `parents` de ningún otro. Normalmente hay una; si dos equipos subieron a la vez hay varias, y la más reciente (por `time`, y por `id` si empatan) es la que se muestra. Quien escribe y encuentra varias cabezas las une con un commit de dos padres: por cada ruta toma el **ancestro común** más reciente como base B, la versión propia L y la de la nube R; si L = R no hace nada, si L = B toma R, si R = B conserva L, y si cambiaron las dos, une **por líneas a tres bandas** (lo que se pisa es un conflicto que se deja al usuario). Un cliente que solo lee no necesita unir. No hay bloqueos ni escrituras condicionales: los commits y objetos solo se añaden (y los borra la limpieza).
+**Heads and merging.** To find a project's current version, list `tinta/proyectos/<project>/`, read the `*.json` files other
+than `borrado.json` and keep the **heads**: the commits that do not appear in the `parents` of any other. Normally there is
+one. If two computers uploaded at once there are several, and the most recent (by `time`, and by `id` on a tie) is the one
+shown.
 
-**Retención.** Una limpieza ocasional borra commits y objetos, así que un cliente no debe suponer que una versión antigua sigue ahí. Por proyecto se conservan: los 20 commits más recientes, todas las cabezas, los ancestros comunes de las cabezas (con la cadena que los une) y las bases protegidas, que son **solo las del equipo que hace la limpieza** (la base de cada destino registrada en ese equipo; las de otros equipos no se conocen). Un objeto de archivo se borra solo cuando ningún commit conservado, de ningún proyecto, lo usa. El **PDF** tiene un tope aparte: solo se guarda el de los 20 commits más recientes, las cabezas y las bases protegidas; en un commit conservado más antiguo (p. ej. en una bifurcación que nunca se unió) el campo `pdf` puede nombrar un objeto que ya no existe, y eso significa «sin PDF». La limpieza no toca los proyectos borrados (con `borrado.json`) ni los que ya no suben. Descarga siempre por la huella del commit que acabas de leer y, si un objeto ya no está, vuelve a listar los commits.
+Whoever writes and finds several heads merges them with a commit that has two parents. For each path it takes the most recent
+**common ancestor** as base B, its own version L and the cloud's version R:
 
-**PDF.** Cada commit nuevo lleva el PDF compilado **desde la última sincronización del equipo que lo escribe**; si no se recompiló desde entonces, lleva el de su padre (en una unión, el de la cabeza más reciente que lo tenga). Un commit sin padre lleva el PDF local, si existe. Un PDF de más de 100 MB no se sube. Consecuencias: el PDF puede ir un poco por detrás de las fuentes; un cliente antiguo que escribe commits sin conocer el campo puede quitarlo hasta que otro cliente más reciente recompile; y si `pdf` falta (o su objeto ya no está, por la retención), no hay vista previa y habría que mostrar las fuentes.
+- if L = R, it does nothing;
+- if L = B, it takes R;
+- if R = B, it keeps L;
+- if both changed, it does a **three-way merge by lines** (whatever overlaps is a conflict left to the user).
 
-**Receta de lectura (solo lectura).**
+A client that only reads does not need to merge. There are no locks or conditional writes: commits and objects are only added
+(and deleted by the cleanup).
 
-1. Lista `tinta/proyectos/` y, por cada `<proyecto>`, comprueba si existe `borrado.json` (si existe, omítelo).
-2. Lee los `<commit>.json` de la carpeta y calcula las cabezas.
-3. Toma la cabeza más reciente; su `name` es el título.
-4. Para abrir un archivo, descarga `tinta/objetos/<sha256>` de `files[ruta]`, comprueba que su SHA-256 y su tamaño coinciden y úsalo. Para ver el PDF, haz lo mismo con `pdf.sha256` (si el objeto no existe, no hay PDF).
-5. Valida las rutas (no deben llevar `..` ni partes ocultas) antes de escribir nada en disco.
+**Retention.** An occasional cleanup deletes commits and objects, so a client must not assume that an old version is still
+there. For each project, these are kept: the 20 most recent commits, all the heads, the heads' common ancestors (with the
+chain that joins them) and the protected bases, which are **only those of the computer doing the cleanup** (the base of each
+destination recorded on that computer; those of other computers are unknown). A file object is deleted only when no kept
+commit, of any project, uses it.
 
-### Apariencia
+The **PDF** has a separate limit: only the one from the 20 most recent commits, the heads and the protected bases is kept. In
+an older kept commit (e.g. in a fork that was never merged) the `pdf` field may name an object that no longer exists, and that
+means "no PDF". The cleanup does not touch deleted projects (with `borrado.json`) or those that no longer upload. Always
+download by the hash in the commit you have just read and, if an object is gone, list the commits again.
 
-En la portada, **Configuración → Apariencia**: tema (el del sistema, claro u oscuro), tamaño de la letra del código y *PDF en oscuro* (invierte los colores del PDF en pantalla cuando el tema es oscuro; el archivo no cambia). Se guarda en el navegador y se aplica al momento.
+**PDF.** Each new commit carries the PDF compiled **since the last sync of the computer writing it**. If it was not recompiled
+since then, it carries its parent's (in a merge, that of the most recent head that has one). A commit without a parent carries
+the local PDF, if there is one. A PDF over 100 MB is not uploaded. Consequences:
 
-### Configuración
+- the PDF may be slightly behind the sources;
+- an old client that writes commits without knowing the field can remove it until a more recent client recompiles;
+- if `pdf` is missing (or its object is gone because of retention), there is no preview and the sources should be shown.
 
-`tinta config` te dice dónde está el archivo (en Windows, `%APPDATA%\Tinta\config\config.toml`; en macOS, dentro de `~/Library/Application Support/`). Todas las claves son opcionales:
+**Reading recipe (read-only).**
 
-```toml
-dir = "D:/Documentos/Latex"   # carpeta raíz de los proyectos
-port = 4646                   # puerto local
-compile_timeout_secs = 60     # tiempo máximo de compilación; después se mata a Tectonic
-max_upload_mb = 20            # tamaño máximo de un archivo subido o editado
-tex_check = true              # comprobación de seguridad del código antes de compilar (ver abajo)
-```
+1. List `tinta/proyectos/` and, for each `<project>`, check whether `borrado.json` exists (if so, skip it).
+2. Read the folder's `<commit>.json` files and compute the heads.
+3. Take the most recent head; its `name` is the title.
+4. To open a file, download `tinta/objetos/<sha256>` from `files[path]`, check that its SHA-256 and size match, and use it. To
+   view the PDF, do the same with `pdf.sha256` (if the object does not exist, there is no PDF).
+5. Validate the paths (they must not have `..` or hidden parts) before writing anything to disk.
 
-El orden de prioridad es:
-1. `--dir` y `--port` en la línea de comandos.
-2. Las variables de entorno `TINTA_DIR` y `TINTA_PORT`, que también valen para la app de escritorio.
-3. El archivo de configuración.
+</details>
 
-## Invitar a alguien
+## Credits
 
-1. Abre el proyecto, pulsa **Invitar**, elige los **permisos del enlace** y pulsa **Crear enlace de invitación**. Tinta abre un túnel de Cloudflare (tarda unos segundos) y te da un enlace del tipo `https://palabras-al-azar.trycloudflare.com/join/…`.
-2. Envíaselo a la otra persona por un canal privado. No necesita instalar nada: lo abre en su navegador, escribe su nombre y entra directamente al proyecto.
-3. En la misma ventana ves los enlaces activos y quién entró con cada uno. Puedes **cambiar sus permisos** (se aplica al instante, incluso a quien ya está dentro), **Revocar** cada enlace o **Cerrar túnel**. Quien estuviera dentro se desconecta en el acto y ve el aviso «La sesión terminó».
+- Dictation uses the [Whistle](https://cactuscompute.com/blog/whistle) engine by Cactus Compute
+  ([Apache-2.0](vendor/whistle/LICENSE)), included unmodified in [`vendor/whistle`](vendor/whistle).
+- The library's translator uses the [opus-mt-tc-big-en-es](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-es) model by
+  Helsinki-NLP ([CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)), converted to ONNX int8 with
+  `tools/convert-translator.py`, and Microsoft's [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.23.2 (MIT). Both
+  are downloaded from [Keiner-dev/tinta-traductor-en-es](https://huggingface.co/Keiner-dev/tinta-traductor-en-es) along with
+  their licenses.
+- The Backblaze, Cloudflare, Wasabi and Nextcloud logos on the cloud screen are from
+  [Simple Icons](https://simpleicons.org) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). The trademarks
+  belong to their owners and are used only to identify the services. Amazon S3 and Koofr have a neutral icon of our own.
 
-Hay tres niveles de permisos:
-
-| Permiso | Qué puede hacer el invitado |
-|---|---|
-| **Solo ver** | Ver el código y el PDF. No puede escribir, subir, borrar ni compilar (el servidor rechaza sus cambios aunque los intente enviar). |
-| **Editor** | Ver, editar, subir imágenes y compilar. Es el nivel por defecto. |
-| **Completo** | Lo mismo que editor y, además, **Clonar**: descargar una copia del proyecto en `.zip`, que puede importar en su propio Tinta o en Overleaf. |
-
-Cada enlace nuevo es distinto. El invitado solo accede a **ese proyecto**: no puede ver tus otros proyectos, crear proyectos, invitar a otros ni tocar el túnel. Lo que escribe se guarda en tu disco.
-
-### Entrar desde la app de Tinta
-
-Si el invitado tiene la app de escritorio, puede entrar sin pasar por el navegador: en la portada pulsa **Unirse**, pega el enlace de invitación y escribe el nombre con el que va a entrar. El proyecto se abre en una ventana de Tinta y, si el enlace tiene permiso **Completo**, **Clonar** copia el proyecto directamente en sus proyectos (con otro nombre si ya tiene uno igual) y le ofrece abrirlo. El mismo enlace sigue sirviendo en el navegador para quien no tenga la app.
-
-Esa ventana solo abre enlaces de invitación de Tinta (`https://….trycloudflare.com/join/…`) y no sale de esa página: cualquier otro enlace se abre en el navegador.
-
-## Seguridad
-
-Lo que se ha hecho:
-
-- **Solo `127.0.0.1`.** El servidor no escucha en la red local. Desde fuera solo se entra por el túnel de Cloudflare, y solo mientras esté abierto.
-- **Local frente a invitado, por socket y no por cabeceras.** Tinta abre dos puertos, ambos en `127.0.0.1`: el tuyo y otro, aleatorio, al que solo se conecta `cloudflared`. Que una petición sea de invitado lo decide el puerto por el que llega, no una cabecera que se pueda falsificar. Además:
-  - en tu puerto se comprueba `Host` (contra *DNS rebinding*) y `Origin` (contra CSRF y conexiones WebSocket desde otras webs);
-  - en el del túnel se exige el `Host` y el `Origin` del túnel.
-- **Tokens de invitación.** Son 256 bits del generador aleatorio del sistema operativo, y en memoria solo se guarda su hash SHA-256. El token se canjea una vez por una cookie de sesión `__Host-`, `HttpOnly`, `Secure` y `SameSite=Lax`, y desaparece de la barra de direcciones. Cada sesión vale solo para el proyecto invitado: hay una lista blanca de rutas por proyecto.
-- **Revocación inmediata.** Revocar un enlace o cerrar el túnel invalida las sesiones y cierra los WebSocket abiertos.
-- **`cloudflared` no queda huérfano.** Se mata al cerrar el túnel o con Ctrl+C. En Windows, además, va dentro de un *Job Object*, así que muere aunque Tinta se cierre de golpe.
-- **Rutas.**
-  - Todos los nombres se validan: nada de `..`, rutas absolutas, archivos ocultos, caracteres raros ni nombres reservados de Windows.
-  - Las rutas se canonicalizan y se comprueba que quedan dentro del proyecto, también a través de enlaces simbólicos y *junctions*.
-  - Los archivos ocultos y la carpeta interna `.tinta` no son accesibles.
-  - Subir un archivo nunca pisa uno existente sin confirmación explícita.
-- **Compilación aislada.**
-  - Tectonic se ejecuta con `--untrusted` (sin `\write18` ni shell-escape).
-  - Se compila sobre una **copia del proyecto** en la carpeta temporal del sistema, sin enlaces simbólicos ni archivos ocultos.
-  - Una sola compilación a la vez por proyecto, con tiempo máximo.
-- **Límites.** Hay tamaño máximo de subida y de documento editable, y tiempo máximo de compilación.
-- **Cabeceras.** Se envían CSP, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` y `nosniff`. La CSP solo admite scripts propios; incluye `'wasm-unsafe-eval'`, que permite compilar WebAssembly (los descompresores de Parquet, que van dentro del propio Tinta) pero sigue prohibiendo `eval` de JavaScript.
-
-### Limitaciones conocidas
-
-- **TeX puede leer archivos fuera del proyecto, y Tectonic no lo impide.** Se comprobó con Tectonic 0.17: incluso con `--untrusted`, `\input{../../secreto}` o una ruta absoluta funcionan. Tinta lo mitiga de dos formas:
-  1. **Compila sobre una copia aislada**, de modo que las rutas relativas no llegan a tu proyecto real.
-  2. **Analiza el código antes de compilar** (`tex_check`):
-     - Exige que `\input`, `\include`, `\includegraphics`, `\usepackage`, `\bibliography`, `\import`, `\lstinputlisting` y similares lleven una ruta relativa literal sin `..`.
-     - Rechaza cualquier ruta absoluta (`/…`, `C:\…`, `~/…`).
-     - Impide que `\input`, `\include`, `\lstinputlisting`, los lectores de tablas y similares lean **archivos binarios** (`.png`, `.pdf`, `.zip`…): esos archivos no se analizan, así que un texto TeX escondido dentro de ellos podría esquivar el filtro. Usarlos como imagen (`\includegraphics`) sigue permitido.
-     - Los fuentes de los diagramas (`.mmd`) no se copian a la compilación: TeX solo ve el `.png`.
-     - Prohíbe las primitivas que permiten leer archivos o construir nombres de comandos dinámicamente: `\openin`, `\read`, `\csname`, `\catcode`, `\scantokens`, `^^`, `\ExplSyntaxOn`, `\directlua`, etc.
-     - **Plantillas de revistas.** Las clases y estilos oficiales (`sn-jnl.cls`, `sn-nature.bst`, `elsarticle.cls`…) usan `\csname` y `\catcode`, así que se bloquean. Si eres el usuario local, el panel de problemas muestra **Confiar en …**: Tinta guarda el SHA-256 del archivo en `.tinta/confianza.json` (los invitados no pueden tocar esa carpeta) y deja de analizarlo mientras su contenido no cambie. Si cambia, por ejemplo porque un invitado lo edita o sube otro con el mismo nombre, se vuelve a analizar. Solo se pueden aceptar archivos de apoyo (`.cls`, `.sty`, `.bst`, `.clo`, `.cfg`, `.def`, `.bbx`, `.cbx`, `.lbx`, `.dbx`), nunca un `.tex`.
-
-  Aun así, **TeX es un lenguaje Turing-completo** y un filtro estático no puede garantizar que no exista una forma de esquivarlo. Por eso, invita solo a personas de confianza. El riesgo concreto es que un invitado malicioso consiga que el PDF incluya el contenido de un archivo de tu disco legible por tu usuario.
-
-  Si desactivas `tex_check` (por ejemplo, para usar paquetes que lo necesiten), ese riesgo aumenta.
-- **El enlace da acceso a cualquiera que lo tenga** hasta que lo revoques: no hay contraseña adicional. Envíalo por un canal privado.
-- **El túnel lo opera Cloudflare.** El tráfico va cifrado (HTTPS) hasta Cloudflare, que lo termina y lo reenvía a tu equipo, así que Cloudflare técnicamente puede verlo. Las URL `trycloudflare.com` son aleatorias, pero no son secretas frente a Cloudflare.
-- **macOS:** si Tinta muere de forma brusca (no con Ctrl+C, por ejemplo por `kill -9`), `cloudflared` podría seguir vivo hasta que lo cierres. Tus enlaces seguirían sin funcionar, porque las sesiones viven en la memoria de Tinta, pero el túnel quedaría abierto hacia un puerto vacío.
-- **Sincronización con el disco:**
-  - Entre leer y escribir un archivo hay una ventana mínima (milisegundos) en la que un cambio externo podría quedar fusionado en el siguiente ciclo en vez de en el actual. No se pierde texto, porque la fusión es a tres bandas, pero el orden puede variar.
-  - Si borras en el disco un archivo que alguien tiene abierto, Tinta lo vuelve a crear con el contenido del editor la próxima vez que se escriba en él.
-  - Para archivos muy grandes, el cálculo de diferencias tiene un tiempo máximo. Si se supera, el cambio se aplica por bloques más gruesos (correcto, pero menos fino al fusionar con lo que se esté escribiendo).
-- **Biblioteca:** la traducción es automática y puede equivocarse, sobre todo con nombres propios y títulos cortos. El texto traducido se escribe con Times (o Helvetica) en la caja del párrafo original y, si no cabe, con letra más pequeña: la negrita, la cursiva y la letra de las fórmulas en línea no se conservan. Las notas al pie con fórmulas pueden quedar desordenadas. Los PDF escaneados (sin texto seleccionable) no se pueden traducir.
-- **SyncTeX** usa la última compilación: si acabas de escribir y aún no ha recompilado, el salto puede desviarse unas líneas.
-
-## Arquitectura (resumen)
-
-- **Backend:** Rust (`axum`, `tokio`).
-  - Documentos colaborativos con CRDT `yrs`, a los que el navegador se conecta mediante el protocolo de `y-websocket`.
-  - `notify` vigila el disco; los cambios externos se convierten en operaciones del CRDT con `similar`, con una fusión a tres bandas contra el último estado guardado.
-  - Tectonic y `cloudflared` se ejecutan como procesos hijos; el dictado (Whistle) y el traductor de la biblioteca (ONNX Runtime con `ort`, cargado dinámicamente) corren en procesos aparte del propio ejecutable que solo viven mientras se usan.
-- **App de escritorio** (`desktop/`): Tauri 2. Arranca el mismo servidor dentro del proceso y lo muestra en una ventana con el WebView del sistema; la ventana solo puede navegar a `127.0.0.1` (los enlaces externos se abren en tu navegador) y no recibe ningún permiso de Tauri.
-- **Respaldo en la nube** (`src/cloud/`): `format.rs` (formato de los datos, instantánea del proyecto y estado local), `engine.rs` (subida, unión y borrados por proyecto), `fold.rs` y `merge.rs` (unión de cabezas y de tres versiones por líneas), `s3.rs` (S3 con firma SigV4 sobre `sha2`, sin SDK), `webdav.rs`, `config.rs` (destinos y horario) y `scheduler.rs` (disparadores y reintentos). La API está en `src/server/cloud_api.rs` (solo en el router local) y la interfaz en `web/src/cloud/`.
-- **Frontend:** TypeScript sin framework (CodeMirror 6, Yjs, `y-codemirror.next`, PDF.js; y, cargadas solo al usarlas, KaTeX, Mermaid, `read-excel-file`, `hyparquet` y `pdf-lib`), empaquetado con esbuild e incrustado en el binario con `rust-embed`.
-- **Pruebas:** `cargo test` cubre las rutas de la API, los tokens y sesiones de invitado, el *path traversal*, el filtro de LaTeX, la sincronización con el disco (escribir mientras el archivo cambia en el disco sin perder texto), la compilación y SyncTeX. Las pruebas que necesitan Tectonic se omiten si no está instalado.
-
-## Licencia
+## License
 
 [MIT](LICENSE)
-
-El traductor de la biblioteca usa el modelo [opus-mt-tc-big-en-es](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-es) de Helsinki-NLP ([CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)), convertido a ONNX int8 con `tools/convert-translator.py`, y [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.23.2 de Microsoft (MIT). Los dos se descargan de [Keiner-dev/tinta-traductor-en-es](https://huggingface.co/Keiner-dev/tinta-traductor-en-es) junto con sus licencias.
-
-Los logos de Backblaze, Cloudflare, Wasabi y Nextcloud de la pantalla de la nube son de [Simple Icons](https://simpleicons.org) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Las marcas pertenecen a sus dueños y se usan solo para identificar los servicios. Amazon S3 y Koofr llevan un icono neutro propio.
